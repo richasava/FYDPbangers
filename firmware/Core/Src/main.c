@@ -166,6 +166,13 @@ static float yaw_filt   = 0.0f;   /* short-term-relative, starts at 0 */
  * two sensors and is the F8 conditioning for the motion channel. */
 #define COMP_ALPHA  0.98f
 
+/* Yaw zero-rate deadband (deg/s). Yaw has no absolute reference (doc 3.1.5), so
+ * residual gyro bias would make it creep while stationary. Below this threshold
+ * the rate is treated as noise and NOT integrated, so yaw holds steady at rest
+ * and only tracks deliberate turns. Trade-off: rotations slower than this are
+ * ignored - fine for gesture/turn input, which is yaw's scoped use. */
+#define YAW_DEADBAND_DPS  1.5f
+
 /* Compute gravity-referenced roll/pitch from one accel sample (degrees). */
 static void mpu_accel_to_tilt(int16_t ax, int16_t ay, int16_t az,
                               float *roll, float *pitch)
@@ -336,9 +343,13 @@ int main(void)
     pitch_filt = COMP_ALPHA * (pitch_filt + gyro_pitch_rate * dt)
                + (1.0f - COMP_ALPHA) * accel_pitch;
 
-    // 4. Yaw: pure gyro integration - no gravity reference exists on a 6-axis
-    //    IMU (doc 3.1.5), so this is short-term-relative and will slowly drift.
-    yaw_filt += gyro_yaw_rate * dt;
+    // 4. Yaw: gyro integration with a zero-rate deadband. No gravity reference
+    //    exists on a 6-axis IMU (doc 3.1.5), so residual bias would creep at
+    //    rest; ignoring sub-threshold rates keeps yaw steady when still and
+    //    only integrates real turns. Still short-term-relative over long spins.
+    if (fabsf(gyro_yaw_rate) > YAW_DEADBAND_DPS) {
+        yaw_filt += gyro_yaw_rate * dt;
+    }
 
     // 5. Send fused frame to ESP32 (protobuf + COBS). All motion now live.
     if (!WCL_SendBiometricFrame(roll_filt, pitch_filt, yaw_filt, /*imu_valid=*/true,

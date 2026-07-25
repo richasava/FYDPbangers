@@ -1,373 +1,122 @@
-/* USER CODE BEGIN Header */
 /**
   ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
-  ******************************************************************************
-  * @attention
+  * @file    wcl.c
+  * @brief   Wireless Communication Layer - BAU (STM32) side.
   *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
+  * Owns USART1 (PA9 TX / PA10 RX @ 921600 baud).
+  * Encodes BiometricFrame as protobuf (nanopb), COBS-frames it, transmits to ESP32.
+  * ESP32 decodes and republishes over MQTT to the host broker.
   *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
+  * Debug printf stays on USART2 (ST-Link VCP) -- this file never touches it.
   ******************************************************************************
   */
-/* USER CODE END Header */
-/* Includes ------------------------------------------------------------------*/
-#include "main.h"
-
-/* Private includes ----------------------------------------------------------*/
-/* USER CODE BEGIN Includes */
 #include "wcl.h"
-/* USER CODE END Includes */
-
-/* Private typedef -----------------------------------------------------------*/
-/* USER CODE BEGIN PTD */
-
-/* USER CODE END PTD */
-
-/* Private define ------------------------------------------------------------*/
-/* USER CODE BEGIN PD */
-#define MPU_ADDR      (0x68 << 1)   // HAL uses 8-bit addresses
-#define REG_WHO_AM_I  0x75
-#define REG_PWR_MGMT1 0x6B
-#define REG_ACCEL_XOUT 0x3B
-
-/* USER CODE END PD */
-
-/* Private macro -------------------------------------------------------------*/
-/* USER CODE BEGIN PM */
-
-/* USER CODE END PM */
-
-/* Private variables ---------------------------------------------------------*/
-I2C_HandleTypeDef hi2c1;
-
-/* USART1 is owned entirely by the WCL module (see Core/Src/wcl.c), which
- * configures it at 921600 baud for the COBS+protobuf bridge to the ESP32.
- * Do not add a second handle for it here. */
-UART_HandleTypeDef huart2;
-
-/* USER CODE BEGIN PV */
-
-/* USER CODE END PV */
-
-/* Private function prototypes -----------------------------------------------*/
-void SystemClock_Config(void);
-static void MX_GPIO_Init(void);
-static void MX_I2C1_Init(void);
-static void MX_USART2_UART_Init(void);
-/* USER CODE BEGIN PFP */
-void i2c_bus_recover(void);
-
-/* USER CODE END PFP */
-
-/* Private user code ---------------------------------------------------------*/
-/* USER CODE BEGIN 0 */
+#include "main.h"
+#include "cobs.h"
+#include "alive.pb.h"
+#include "pb_encode.h"
+#include <string.h>
 #include <stdio.h>
-#include <math.h>
 
-/**
- * @brief redirects MPU printing to usart 2, idk default for now
- */
-int __io_putchar(int ch) {
-    HAL_UART_Transmit(&huart2, (uint8_t *)&ch, 1, HAL_MAX_DELAY);
-    return ch;
-}
+/* Set to 1 to hex-dump each encoded frame over the debug console (USART2).
+ * Turn off (0) once the link is confirmed working. */
+#define WCL_DEBUG_DUMP  1
 
-/* USER CODE END 0 */
+/* ---------- configuration ------------------------------------------------- */
+/* Design target is 921600 (doc 3.2.4). On the breadboard, 921600 corrupts on
+ * the jumper wiring (RX sees all-0x00), so the wired hop runs at 115200 for
+ * bring-up. This is a wiring limit, not a design change: protobuf+COBS+MQTT and
+ * the QoS split are unchanged, and 115200 adds ~1.5 ms/frame vs the 20-40 ms
+ * Wi-Fi hop, so N1/N7 budgets are unaffected. Raise to 921600 on the final PCB.
+ * NOTE: the ESP32 bridge STM32_BAUD must match this value. */
+#define WCL_UART_BAUD   115200u
 
-/**
-  * @brief  The application entry point.
-  * @retval int
-  */
-int main(void)
+/* USART1 handle -- owned entirely by this module, never declared in main.c */
+static UART_HandleTypeDef hwcl;
+
+/* Monotonic frame sequence counter */
+static uint32_t wcl_seq = 0;
+
+/* Encode/frame scratch buffers (static = no stack pressure in the loop) */
+static uint8_t pb_buf   [alive_BiometricFrame_size];
+static uint8_t cobs_buf [cobs_encode_bufsize(alive_BiometricFrame_size) + 1u];
+
+/* ---------- USART1 init ---------------------------------------------------- */
+/* Done by hand (not CubeMX) so regenerating the .ioc won't clobber this.      */
+static bool wcl_uart_init(void)
 {
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_USART1_CLK_ENABLE();
 
-  /* USER CODE BEGIN 1 */
+    GPIO_InitTypeDef gpio = {0};
+    gpio.Pin       = GPIO_PIN_9 | GPIO_PIN_10;   /* PA9=TX, PA10=RX */
+    gpio.Mode      = GPIO_MODE_AF_PP;
+    gpio.Pull      = GPIO_PULLUP;
+    gpio.Speed     = GPIO_SPEED_FREQ_VERY_HIGH;
+    gpio.Alternate = GPIO_AF7_USART1;
+    HAL_GPIO_Init(GPIOA, &gpio);
 
-  /* USER CODE END 1 */
+    hwcl.Instance          = USART1;
+    hwcl.Init.BaudRate     = WCL_UART_BAUD;
+    hwcl.Init.WordLength   = UART_WORDLENGTH_8B;
+    hwcl.Init.StopBits     = UART_STOPBITS_1;
+    hwcl.Init.Parity       = UART_PARITY_NONE;
+    hwcl.Init.Mode         = UART_MODE_TX_RX;
+    hwcl.Init.HwFlowCtl    = UART_HWCONTROL_NONE;
+    hwcl.Init.OverSampling = UART_OVERSAMPLING_16;
 
-  /* MCU Configuration--------------------------------------------------------*/
-
-  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-  HAL_Init();
-
-  /* USER CODE BEGIN Init */
-
-  /* USER CODE END Init */
-
-  /* Configure the system clock */
-  SystemClock_Config();
-
-  /* USER CODE BEGIN SysInit */
-
-  /* USER CODE END SysInit */
-
-  /* Initialize all configured peripherals */
-  MX_GPIO_Init();
-  MX_I2C1_Init();
-  MX_USART2_UART_Init();
-  /* USER CODE BEGIN 2 */
-  printf("\r\n--- MPU-6050 bring-up ---\r\n");
-
-  uint8_t who = 0;
-  HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, REG_WHO_AM_I, 1, &who, 1, 100);
-  printf("WHO_AM_I = 0x%02X (expect 0x68)\r\n", who);
-
-  if (who == 0x68) {
-      uint8_t wake = 0x00; // clear sleep bit
-      HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, REG_PWR_MGMT1, 1, &wake, 1, 100);
-      printf("MPU awake, streaming...\r\n");
-  } else {
-      printf("MPU not found - check wiring/pullups\r\n");
-  }
-
-  /* Bring up the WCL bridge (USART1 @ 921600, COBS + protobuf -> ESP32). */
-  if (!WCL_Init()) {
-      printf("WCL init FAILED\r\n");
-  } else {
-      printf("WCL up: USART1 @ 921600, COBS+protobuf\r\n");
-  }
-  /* USER CODE END 2 */
-
-  /* Infinite loop */
-  /* USER CODE BEGIN WHILE */
-  while (1)
-  {
-    /* USER CODE END WHILE */
-
-    /* USER CODE BEGIN 3 */
-	  // this reads sensor and converts to tilt angles. single i2c read can pull all at once
-	  uint8_t buf[6];
-
-	  HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, REG_ACCEL_XOUT, 1, buf, 6, 100);
-	  if (st != HAL_OK) {
-	      printf("I2C recover\r\n");
-	      i2c_bus_recover();
-	      HAL_Delay(10);
-	      continue;
-	  }
-
-	  // added bus recovery when we detect all 0's (probably from VCC drop)
-	  if (buf[0]==0 && buf[1]==0 && buf[2]==0 && buf[3]==0 && buf[4]==0 && buf[5]==0) {
-	      printf("sensor asleep, re-waking\r\n");
-	      uint8_t wake = 0x00;
-	      HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, REG_PWR_MGMT1, 1, &wake, 1, 100);
-	      HAL_Delay(10);
-	      continue;
-	  }
-
-	  // grab 6 bytes from MPU starting at register 0x3B.
-	  // this is split into x,y,z and and split across 2 bytes.
-	  int16_t ax = (buf[0] << 8) | buf[1];
-	  int16_t ay = (buf[2] << 8) | buf[3];
-	  int16_t az = (buf[4] << 8) | buf[5];
-
-	  // tilt math. referenced data sheet and \ axis comes as two separate bytes
-	  // this stitches them back into one signed 16-bit number
-	  float axg = ax / 16384.0f, ayg = ay / 16384.0f, azg = az / 16384.0f;
-	  float roll  = atan2f(ayg, azg) * 57.2958f;
-	  float pitch = atan2f(-axg, sqrtf(ayg*ayg + azg*azg)) * 57.2958f;
-
-	  // packing roll and pitch into a frame.........
-	  // yaw needs gyro integration + startup bias estimate, not done yet.
-	  // hr/gsr channels are not live, so their valid flags stay false.
-	  if (!WCL_SendBiometricFrame(roll, pitch, 0.0f, true,   /* imu live */
-	                              0.0f, false,               /* hr  not yet */
-	                              0.0f, false)) {            /* gsr not yet */
-	      printf("WCL tx fail\r\n");
-	  }
-
-	  printf("roll=%6.1f  pitch=%6.1f\r\n", roll, pitch);
-	  HAL_Delay(10);   /* ~100 Hz placeholder; replace with TIM2 1 kHz tick (N2) */
-  }
-  /* USER CODE END 3 */
+    return (HAL_UART_Init(&hwcl) == HAL_OK);
 }
 
-/**
-  * @brief System Clock Configuration
-  * @retval None
-  */
-void SystemClock_Config(void)
+/* ---------- public API ---------------------------------------------------- */
+
+bool WCL_Init(void)
 {
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
-
-  /** Configure the main internal regulator output voltage
-  */
-  __HAL_RCC_PWR_CLK_ENABLE();
-  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE2);
-
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  RCC_OscInitStruct.PLL.PLLM = 8;
-  RCC_OscInitStruct.PLL.PLLN = 84;
-  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 4;
-  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
-
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
-  {
-    Error_Handler();
-  }
+    wcl_seq = 0;
+    bool ok = wcl_uart_init();
+#if WCL_DEBUG_DUMP
+    printf("WCL_Init: USART1 configured @ %u baud (compiled)\r\n",
+           (unsigned)WCL_UART_BAUD);
+#endif
+    return ok;
 }
 
-/**
-  * @brief I2C1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_I2C1_Init(void)
+bool WCL_SendBiometricFrame(float roll,  float pitch, float yaw,  bool imu_valid,
+                            float hr,    bool  hr_valid,
+                            float gsr,   bool  gsr_valid)
 {
+    /* 1. Fill protobuf struct */
+    alive_BiometricFrame f = alive_BiometricFrame_init_zero;
+    f.seq             = wcl_seq++;
+    f.timestamp_ms    = HAL_GetTick();
+    f.imu_roll        = roll;
+    f.imu_pitch       = pitch;
+    f.imu_yaw         = yaw;
+    f.imu_valid       = imu_valid;
+    f.hr_bpm          = hr;
+    f.hr_valid        = hr_valid;
+    f.gsr_conductance = gsr;
+    f.gsr_valid       = gsr_valid;
 
-  /* USER CODE BEGIN I2C1_Init 0 */
-
-  /* USER CODE END I2C1_Init 0 */
-
-  /* USER CODE BEGIN I2C1_Init 1 */
-
-  /* USER CODE END I2C1_Init 1 */
-  hi2c1.Instance = I2C1;
-  hi2c1.Init.ClockSpeed = 100000;
-  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
-  hi2c1.Init.OwnAddress1 = 0;
-  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-  hi2c1.Init.OwnAddress2 = 0;
-  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN I2C1_Init 2 */
-
-  /* USER CODE END I2C1_Init 2 */
-
-}
-
-/**
-  * @brief USART2 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART2_UART_Init(void)
-{
-
-  /* USER CODE BEGIN USART2_Init 0 */
-
-  /* USER CODE END USART2_Init 0 */
-
-  /* USER CODE BEGIN USART2_Init 1 */
-
-  /* USER CODE END USART2_Init 1 */
-  huart2.Instance = USART2;
-  huart2.Init.BaudRate = 115200;
-  huart2.Init.WordLength = UART_WORDLENGTH_8B;
-  huart2.Init.StopBits = UART_STOPBITS_1;
-  huart2.Init.Parity = UART_PARITY_NONE;
-  huart2.Init.Mode = UART_MODE_TX_RX;
-  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART2_Init 2 */
-
-  /* USER CODE END USART2_Init 2 */
-
-}
-
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_GPIO_Init(void)
-{
-  /* USER CODE BEGIN MX_GPIO_Init_1 */
-
-  /* USER CODE END MX_GPIO_Init_1 */
-
-  /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-  __HAL_RCC_GPIOB_CLK_ENABLE();
-
-  /* USER CODE BEGIN MX_GPIO_Init_2 */
-
-  /* USER CODE END MX_GPIO_Init_2 */
-}
-
-/* USER CODE BEGIN 4 */
-void i2c_bus_recover(void) {
-    __HAL_RCC_GPIOB_CLK_ENABLE();
-    HAL_I2C_DeInit(&hi2c1);
-    GPIO_InitTypeDef g = {0};
-    g.Pin = GPIO_PIN_8 | GPIO_PIN_9;
-    g.Mode = GPIO_MODE_OUTPUT_OD;
-    g.Pull = GPIO_PULLUP;
-    g.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(GPIOB, &g);
-    for (int i = 0; i < 9; i++) {
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
-        HAL_Delay(1);
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
-        HAL_Delay(1);
+    /* 2. Protobuf encode into pb_buf */
+    pb_ostream_t os = pb_ostream_from_buffer(pb_buf, sizeof(pb_buf));
+    if (!pb_encode(&os, alive_BiometricFrame_fields, &f)) {
+#if WCL_DEBUG_DUMP
+        printf("WCL: pb_encode FAILED: %s\r\n", PB_GET_ERROR(&os));
+#endif
+        return false;
     }
-    MX_I2C1_Init();
-}
-/* USER CODE END 4 */
 
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
-  */
-void Error_Handler(void)
-{
-  /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
-  /* USER CODE END Error_Handler_Debug */
+    /* 3. COBS encode, then append 0x00 delimiter */
+    size_t n = cobs_encode(pb_buf, os.bytes_written, cobs_buf);
+    cobs_buf[n++] = 0x00u;
+
+#if WCL_DEBUG_DUMP
+    printf("WCL: pb_len=%u frame_len=%u  bytes:", (unsigned)os.bytes_written, (unsigned)n);
+    for (size_t i = 0; i < n; i++) printf(" %02X", cobs_buf[i]);
+    printf("\r\n");
+#endif
+
+    /* 4. Blocking UART TX (~0.4 ms at 921600 baud for a 45-byte frame) */
+    return (HAL_UART_Transmit(&hwcl, cobs_buf, (uint16_t)n, 20) == HAL_OK);
 }
-#ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
-void assert_failed(uint8_t *file, uint32_t line)
-{
-  /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* USER CODE END 6 */
-}
-#endif /* USE_FULL_ASSERT */

@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "wcl.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,11 +31,18 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define MPU_ADDR      (0x68 << 1)   // HAL uses 8-bit addresses
-#define REG_WHO_AM_I  0x75
-#define REG_PWR_MGMT1 0x6B
-#define REG_ACCEL_XOUT 0x3B
+#define MPU_ADDR        (0x68 << 1)
+#define REG_WHO_AM_I    0x75
+#define REG_PWR_MGMT1   0x6B
+#define REG_PWR_MGMT2   0x6C
+#define REG_SIGNAL_RST  0x68        // signal path reset
+#define REG_ACCEL_XOUT  0x3B
+#define REG_GYRO_XOUT   0x43
 
+#define ACCEL_LSB_PER_G   16384.0f  // AFS_SEL=0 -> +/-2g
+#define GYRO_LSB_PER_DPS  131.0f    // FS_SEL=0  -> +/-250 deg/s
+
+#define SAMPLE_PERIOD_MS  100       // 10 Hz for now; bump to 10ms (100 Hz) later
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -46,8 +53,8 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 
-UART_HandleTypeDef huart1;
-UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart2;  /* USART2: debug output to ST-Link VCP */
+/* USART1 (PA9/PA10 @ 921600) is owned entirely by wcl.c / WCL_Init() */
 
 /* USER CODE BEGIN PV */
 
@@ -58,7 +65,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_USART2_UART_Init(void);
-static void MX_USART1_UART_Init(void);
+/* USART1 init handled inside wcl.c / WCL_Init() */
 /* USER CODE BEGIN PFP */
 void i2c_bus_recover(void);
 
@@ -68,13 +75,151 @@ void i2c_bus_recover(void);
 /* USER CODE BEGIN 0 */
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 
-/**
- * @brief redirects MPU printing to usart 2, idk default for now
- */
+/* Debug output → USART2 (ST-Link VCP). Never touches the ESP32 link. */
 int __io_putchar(int ch) {
     HAL_UART_Transmit(&huart2, (uint8_t *)&ch, 1, HAL_MAX_DELAY);
     return ch;
+}
+
+/**
+ * @brief  Full MPU-6050 init sequence.
+ *         - Resets signal paths
+ *         - Clears sleep bit
+ *         - Selects gyro PLL clock (more stable than the RC default)
+ *         - Disables temperature sensor (not needed, reduces noise on bus)
+ * @return HAL_OK if WHO_AM_I confirms 0x68
+ */
+static HAL_StatusTypeDef mpu_init(void)
+{
+    uint8_t val;
+    HAL_StatusTypeDef st;
+
+    // 1. Reset signal paths (clears any latched fault from a power glitch)
+    val = 0x07;
+    st = HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, REG_SIGNAL_RST, 1, &val, 1, 20);
+    if (st != HAL_OK) return st;
+    HAL_Delay(10);
+
+    // 2. Wake from sleep, select gyro PLL clock source (CLKSEL = 1)
+    //    Bit7=0 (no sleep), Bit2:0=001 (PLL with X-gyro reference)
+    val = 0x01;
+    st = HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, REG_PWR_MGMT1, 1, &val, 1, 20);
+    if (st != HAL_OK) return st;
+    HAL_Delay(30);  // PLL needs ~30 ms to stabilise
+
+    // 3. Confirm identity
+    val = 0;
+    HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, REG_WHO_AM_I, 1, &val, 1, 20);
+    if (val != 0x68) return HAL_ERROR;
+
+    return HAL_OK;
+}
+
+/**
+ * @brief  Read accel + gyro in one 14-byte I2C burst from 0x3B.
+ *         Layout: AX AY AZ (6) | TEMP (2) | GX GY GZ (6).
+ * @return 1 on success, 0 on I2C error or all-zero (sensor asleep).
+ */
+static int mpu_read_all(int16_t *ax, int16_t *ay, int16_t *az,
+                        int16_t *gx, int16_t *gy, int16_t *gz)
+{
+    uint8_t buf[14];
+    HAL_StatusTypeDef st = HAL_I2C_Mem_Read(
+        &hi2c1, MPU_ADDR, REG_ACCEL_XOUT, 1, buf, 14, 20);
+    if (st != HAL_OK) return 0;
+
+    if (!buf[0] && !buf[1] && !buf[2] && !buf[3] && !buf[4] && !buf[5])
+        return 0;   // accel all-zero => sensor reset to sleep
+
+    *ax = (int16_t)((buf[0]  << 8) | buf[1]);
+    *ay = (int16_t)((buf[2]  << 8) | buf[3]);
+    *az = (int16_t)((buf[4]  << 8) | buf[5]);
+    // buf[6],buf[7] = temperature (unused)
+    *gx = (int16_t)((buf[8]  << 8) | buf[9]);
+    *gy = (int16_t)((buf[10] << 8) | buf[11]);
+    *gz = (int16_t)((buf[12] << 8) | buf[13]);
+    return 1;
+}
+
+/* ---- IMU conditioning: calibration + complementary filter (F4, F8) ------- */
+
+/* Per-session accel zero-offset (roll/pitch) captured at rest. */
+static float roll_offset  = 0.0f;
+static float pitch_offset = 0.0f;
+
+/* Per-session gyro zero-rate bias (deg/s) captured at rest. Critical for yaw:
+ * without it, the ~20 deg/s datasheet bias integrates to 1200 deg/min of drift
+ * (doc 3.1.5), so this bias-estimation step is mandatory, not optional. */
+static float gx_bias = 0.0f;
+static float gy_bias = 0.0f;
+static float gz_bias = 0.0f;
+
+/* Fused orientation state, held between samples (degrees). */
+static float roll_filt  = 0.0f;
+static float pitch_filt = 0.0f;
+static float yaw_filt   = 0.0f;   /* short-term-relative, starts at 0 */
+
+/* Complementary-filter weight. 0.98 trusts the gyro for fast motion and lets
+ * the accelerometer (gravity) slowly correct roll/pitch drift. This fuses the
+ * two sensors and is the F8 conditioning for the motion channel. */
+#define COMP_ALPHA  0.98f
+
+/* Compute gravity-referenced roll/pitch from one accel sample (degrees). */
+static void mpu_accel_to_tilt(int16_t ax, int16_t ay, int16_t az,
+                              float *roll, float *pitch)
+{
+    float axg = ax / ACCEL_LSB_PER_G;
+    float ayg = ay / ACCEL_LSB_PER_G;
+    float azg = az / ACCEL_LSB_PER_G;
+    *roll  = atan2f(ayg, azg)                        * 57.2958f;
+    *pitch = atan2f(-axg, sqrtf(ayg*ayg + azg*azg))  * 57.2958f;
+}
+
+/**
+ * @brief  Baseline calibration (F4). At rest, averages N samples to capture:
+ *           - accel roll/pitch zero-offset (so rest reads 0 deg)
+ *           - gyro X/Y/Z zero-rate bias (so integration doesn't drift)
+ *         Seeds the fused state to 0. Must be held still during this window.
+ * @return 1 on success.
+ */
+static int imu_calibrate(uint16_t samples)
+{
+    float roll_sum = 0.0f, pitch_sum = 0.0f;
+    float gx_sum = 0.0f, gy_sum = 0.0f, gz_sum = 0.0f;
+    uint16_t got = 0;
+
+    printf("Calibrating IMU - hold still...\r\n");
+    for (uint16_t i = 0; i < samples; i++) {
+        int16_t ax, ay, az, gx, gy, gz;
+        if (mpu_read_all(&ax, &ay, &az, &gx, &gy, &gz)) {
+            float r, p;
+            mpu_accel_to_tilt(ax, ay, az, &r, &p);
+            roll_sum  += r;
+            pitch_sum += p;
+            gx_sum += gx;
+            gy_sum += gy;
+            gz_sum += gz;
+            got++;
+        }
+        HAL_Delay(5);
+    }
+    if (got == 0) return 0;
+
+    roll_offset  = roll_sum  / got;
+    pitch_offset = pitch_sum / got;
+    gx_bias = (gx_sum / got) / GYRO_LSB_PER_DPS;   /* deg/s */
+    gy_bias = (gy_sum / got) / GYRO_LSB_PER_DPS;
+    gz_bias = (gz_sum / got) / GYRO_LSB_PER_DPS;
+
+    roll_filt = 0.0f;
+    pitch_filt = 0.0f;
+    yaw_filt = 0.0f;
+
+    printf("Calib done: roll_off=%.1f pitch_off=%.1f  gz_bias=%.2f deg/s (%u)\r\n",
+           roll_offset, pitch_offset, gz_bias, got);
+    return 1;
 }
 
 /* USER CODE END 0 */
@@ -110,69 +255,102 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
-  MX_USART1_UART_Init();
+  /* USART1 comes up in WCL_Init() below */
   /* USER CODE BEGIN 2 */
-  printf("\r\n--- MPU-6050 bring-up ---\r\n");
+  printf("\r\n--- ALIVE BAU bring-up ---\r\n");
 
-  uint8_t who = 0;
-  HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, REG_WHO_AM_I, 1, &who, 1, 100);
-  printf("WHO_AM_I = 0x%02X (expect 0x68)\r\n", who);
-
-  if (who == 0x68) {
-      uint8_t wake = 0x00; // clear sleep bit
-      HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, REG_PWR_MGMT1, 1, &wake, 1, 100);
-      printf("MPU awake, streaming...\r\n");
-  } else {
-      printf("MPU not found - check wiring/pullups\r\n");
+  // Attempt MPU init; retry until it succeeds (handles cold-start I2C issues).
+  uint8_t init_attempts = 0;
+  while (mpu_init() != HAL_OK) {
+      init_attempts++;
+      printf("MPU init attempt %d failed, retrying...\r\n", init_attempts);
+      i2c_bus_recover();
+      HAL_Delay(100);
+      if (init_attempts > 10) {
+          printf("MPU not found after 10 attempts. Check wiring/pullups.\r\n");
+          // Keep retrying forever rather than entering an Error_Handler deadlock.
+          init_attempts = 0;
+      }
   }
+  printf("MPU-6050 OK (WHO_AM_I=0x68, gyro PLL clock)\r\n");
+
+  if (WCL_Init()) {
+      printf("WCL OK (protobuf+COBS)\r\n");
+  } else {
+      printf("WCL FAILED - check PA9/PA10\r\n");
+  }
+
+  // Baseline calibration (F4): capture rest zero-offset before streaming.
+  // ~100 samples * 5 ms = ~0.5 s, well under the N6 60 s ceiling.
+  imu_calibrate(100);
+
+  printf("Streaming calibrated + filtered frames over USART1 -> ESP32\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+  uint32_t consec_failures = 0;
+  uint32_t last_tick = HAL_GetTick();
+
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  // this reads sensor and converts to tilt angles. single i2c read can pull all at once
-	  uint8_t buf[6];
+    int16_t ax, ay, az, gx, gy, gz;
 
-	  HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, REG_ACCEL_XOUT, 1, buf, 6, 100);
-	  if (st != HAL_OK) {
-	      printf("I2C recover\r\n");
-	      i2c_bus_recover();
-	      HAL_Delay(10);
-	      continue;
-	  }
+    if (!mpu_read_all(&ax, &ay, &az, &gx, &gy, &gz)) {
+        consec_failures++;
+        printf("sensor fault #%lu - reinitialising\r\n",
+               (unsigned long)consec_failures);
+        i2c_bus_recover();
+        HAL_Delay(5);
+        mpu_init();         // full re-init, not just a wake bit
+        HAL_Delay(5);
+        last_tick = HAL_GetTick();
+        continue;
+    }
+    consec_failures = 0;
 
-	  // added bus recovery when we detect all 0's (probably from VCC drop)
-	  if (buf[0]==0 && buf[1]==0 && buf[2]==0 && buf[3]==0 && buf[4]==0 && buf[5]==0) {
-	      printf("sensor asleep, re-waking\r\n");
-	      uint8_t wake = 0x00;
-	      HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, REG_PWR_MGMT1, 1, &wake, 1, 100);
-	      HAL_Delay(10);
-	      continue;
-	  }
+    // Elapsed time since last sample (seconds) for gyro integration.
+    uint32_t now = HAL_GetTick();
+    float dt = (now - last_tick) / 1000.0f;
+    last_tick = now;
+    if (dt <= 0.0f) dt = SAMPLE_PERIOD_MS / 1000.0f;
 
-	  // grab 6 bytes from MPU starting at register 0x3B.
-	  // this is split into x,y,z and and split across 2 bytes.
-	  int16_t ax = (buf[0] << 8) | buf[1];
-	  int16_t ay = (buf[2] << 8) | buf[3];
-	  int16_t az = (buf[4] << 8) | buf[5];
+    // 1. Accelerometer: absolute gravity-referenced tilt, calibrated to rest=0
+    float accel_roll, accel_pitch;
+    mpu_accel_to_tilt(ax, ay, az, &accel_roll, &accel_pitch);
+    accel_roll  -= roll_offset;
+    accel_pitch -= pitch_offset;
 
-	  // tilt math. referenced data sheet and \ axis comes as two separate bytes
-	  // this stitches them back into one signed 16-bit number
-	  float axg = ax / 16384.0f, ayg = ay / 16384.0f, azg = az / 16384.0f;
-	  float roll  = atan2f(ayg, azg) * 57.2958f;
-	  float pitch = atan2f(-axg, sqrtf(ayg*ayg + azg*azg)) * 57.2958f;
+    // 2. Gyro: bias-corrected angular rates (deg/s)
+    float gyro_roll_rate  = (gx / GYRO_LSB_PER_DPS) - gx_bias;
+    float gyro_pitch_rate = (gy / GYRO_LSB_PER_DPS) - gy_bias;
+    float gyro_yaw_rate   = (gz / GYRO_LSB_PER_DPS) - gz_bias;
 
-	  // packing roll and pitch into a frame.........
-	  char frame[40];
-	  int len = snprintf(frame, sizeof(frame), "R:%.1f,P:%.1f\n", roll, pitch);
-	  HAL_UART_Transmit(&huart1, (uint8_t*)frame, len, 100);
+    // 3. Complementary filter (F8): gyro gives fast, drift-free-short-term
+    //    response; accel slowly corrects roll/pitch so they never drift.
+    roll_filt  = COMP_ALPHA * (roll_filt  + gyro_roll_rate  * dt)
+               + (1.0f - COMP_ALPHA) * accel_roll;
+    pitch_filt = COMP_ALPHA * (pitch_filt + gyro_pitch_rate * dt)
+               + (1.0f - COMP_ALPHA) * accel_pitch;
 
-	  printf("roll=%6.1f  pitch=%6.1f\r\n", roll, pitch);
-	  HAL_Delay(500);   // 20 Hz
+    // 4. Yaw: pure gyro integration - no gravity reference exists on a 6-axis
+    //    IMU (doc 3.1.5), so this is short-term-relative and will slowly drift.
+    yaw_filt += gyro_yaw_rate * dt;
+
+    // 5. Send fused frame to ESP32 (protobuf + COBS). All motion now live.
+    if (!WCL_SendBiometricFrame(roll_filt, pitch_filt, yaw_filt, /*imu_valid=*/true,
+                                0.0f, /*hr_valid=*/false,
+                                0.0f, /*gsr_valid=*/false)) {
+        printf("WCL tx FAIL\r\n");
+    }
+
+    // --- USART2: debug mirror to ST-Link VCP ---
+    printf("roll=%6.1f  pitch=%6.1f  yaw=%6.1f\r\n", roll_filt, pitch_filt, yaw_filt);
+
+    HAL_Delay(SAMPLE_PERIOD_MS);
   }
   /* USER CODE END 3 */
 }
@@ -254,39 +432,6 @@ static void MX_I2C1_Init(void)
   /* USER CODE BEGIN I2C1_Init 2 */
 
   /* USER CODE END I2C1_Init 2 */
-
-}
-
-/**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART1_UART_Init(void)
-{
-
-  /* USER CODE BEGIN USART1_Init 0 */
-
-  /* USER CODE END USART1_Init 0 */
-
-  /* USER CODE BEGIN USART1_Init 1 */
-
-  /* USER CODE END USART1_Init 1 */
-  huart1.Instance = USART1;
-  huart1.Init.BaudRate = 115200;
-  huart1.Init.WordLength = UART_WORDLENGTH_8B;
-  huart1.Init.StopBits = UART_STOPBITS_1;
-  huart1.Init.Parity = UART_PARITY_NONE;
-  huart1.Init.Mode = UART_MODE_TX_RX;
-  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART1_Init 2 */
-
-  /* USER CODE END USART1_Init 2 */
 
 }
 

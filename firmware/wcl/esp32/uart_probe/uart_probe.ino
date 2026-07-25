@@ -17,7 +17,8 @@
  */
 
 #define STM32_UART   Serial1     // C6 has NO Serial2 - use Serial1
-#define STM32_BAUD   921600      // must match wcl.c WCL_UART_BAUD
+#define STM32_BAUD   115200      // matches MX_USART1_UART_Init in main.c
+                                 // bump both sides to 921600 later once link verified
 #define UART_RX_PIN  5           // ESP32 receives on this pin (<- STM32 PA9)
 #define UART_TX_PIN  4           // ESP32 transmits on this pin (-> STM32 PA10)
 
@@ -45,12 +46,11 @@ void loop() {
     Serial.printf("[alive] rx bytes so far: %lu\n", (unsigned long)total);
   }
 
-  // Dump every received byte as hex. A COBS frame ends in 0x00, so you should
-  // see runs of bytes terminated by "00".
+  // Dump every received byte. The STM32 is sending plain ASCII like:
+  // "R:12.3,P:-4.5\n" — so you should see readable text, one line per frame.
   while (STM32_UART.available()) {
     uint8_t b = STM32_UART.read();
     total++;
-    Serial.printf("%02X ", b);
-    if (b == 0x00) Serial.println("  <-- frame end");
+    Serial.write(b);   // print as ASCII; \n from STM32 breaks lines naturally
   }
 }

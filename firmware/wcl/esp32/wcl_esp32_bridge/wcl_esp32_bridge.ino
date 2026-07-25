@@ -1,21 +1,25 @@
 /**
- * ALIVE WCL - ESP32 bridge
- * ------------------------
- * STM32 --UART(COBS+protobuf)--> ESP32 --Wi-Fi/MQTT--> Mosquitto broker --> UE5
+ * ALIVE WCL - ESP32-C6 bridge  (protobuf + COBS)
+ * ------------------------------------------------
+ * STM32 --UART1 921600 COBS+protobuf--> ESP32-C6 --WiFi/MQTT--> Mosquitto --> UE5
  *
- * Reads COBS-delimited protobuf BiometricFrames from the STM32 on UART2,
- * decodes them with nanopb, and publishes JSON-ish + raw protobuf to MQTT.
- * Also subscribes to alive/haptics and forwards HapticCommands back to the STM32.
+ * Board:  ESP32C6 Dev Module
+ * Tools:  USB CDC On Boot -> ENABLED  (or Serial prints nothing)
  *
- * Board: any ESP32 DevKit. Libraries: PubSubClient (MQTT).
- * Drop these files next to this .ino so the Arduino IDE compiles them:
- *   alive.pb.h, alive.pb.c, pb_common.c, pb_decode.c, pb_encode.c   (nanopb)
- *   cobs.h, cobs.c                                                  (from Core/)
+ * Required files next to this .ino (copy from firmware/Core/):
+ *   alive.pb.h  alive.pb.c
+ *   pb.h  pb_common.h  pb_common.c
+ *   pb_encode.h  pb_encode.c
+ *   pb_decode.h  pb_decode.c
+ *   cobs.h  cobs.c
  *
- * Wiring (see firmware/WCL/README.md):
- *   STM32 PA9  (TX) -> ESP32 GPIO16 (RX2)
- *   STM32 PA10 (RX) <- ESP32 GPIO17 (TX2)
- *   Common GND. Power ESP32 from 5V/VIN, NOT the STM32 3.3V rail.
+ * Library (Arduino Library Manager): PubSubClient by Nick O'Leary
+ *
+ * Wiring:
+ *   STM32 PA9  (TX) --> ESP32 GPIO5 (RX1)
+ *   STM32 PA10 (RX) <-- ESP32 GPIO4 (TX1)
+ *   GND <-> GND  (common ground - mandatory)
+ *   Power each board from its own USB cable.
  */
 
 #include <WiFi.h>
@@ -29,9 +33,9 @@ extern "C" {
 }
 
 // ---- User config -----------------------------------------------------------
-static const char* WIFI_SSID   = "YOUR_SSID";
-static const char* WIFI_PASS   = "YOUR_PASSWORD";
-static const char* MQTT_HOST   = "192.168.1.100";  // host PC running Mosquitto
+static const char* WIFI_SSID   = "sheep";
+static const char* WIFI_PASS   = "sheep123";
+static const char* MQTT_HOST   = "192.168.137.1";  // host PC running Mosquitto
 static const uint16_t MQTT_PORT = 1883;
 
 static const char* TOPIC_BIOMETRICS = "alive/biometrics";
@@ -41,9 +45,10 @@ static const char* TOPIC_HAPTICS    = "alive/haptics";
 // NOTE: ESP32-C6 has only 2 UARTs and NO Serial2. Use Serial1.
 // GPIO16/17 are the UART0 console pins on the C6, so we use GPIO4/5 instead.
 #define STM32_UART   Serial1
-#define STM32_BAUD   921600
-#define UART_RX_PIN  5    // ESP32 RX  <- STM32 PA9 (TX)
-#define UART_TX_PIN  4    // ESP32 TX  -> STM32 PA10 (RX)
+#define STM32_BAUD   115200   // MUST match wcl.c WCL_UART_BAUD
+                              // (921600 is the PCB target; breadboard needs 115200)
+#define UART_RX_PIN  5
+#define UART_TX_PIN  4
 
 WiFiClient   net;
 PubSubClient mqtt(net);
@@ -56,9 +61,10 @@ static size_t   rx_len = 0;
 static void connectWifi() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.print("WiFi");
+  Serial.print("WiFi connecting");
   while (WiFi.status() != WL_CONNECTED) { delay(250); Serial.print("."); }
-  Serial.printf(" connected: %s\n", WiFi.localIP().toString().c_str());
+  Serial.printf("\nWiFi OK  ESP32 IP: %s\n", WiFi.localIP().toString().c_str());
+  Serial.println("(use your LAPTOP's WiFi IP for MQTT_HOST, not this one)");
 }
 
 // Forward a haptic command from the broker down to the STM32.
@@ -94,35 +100,59 @@ static void connectMqtt() {
   }
 }
 
-// Decode one reassembled COBS block and publish it.
+// Decode one reassembled COBS block, decode protobuf, publish raw bytes to MQTT.
 static void handleFrame(const uint8_t* cobs, size_t len) {
+  // Hex-dump the raw COBS block so we can compare against the STM32 dump.
+  Serial.printf("[rx] cobs_len=%d bytes:", (int)len);
+  for (size_t i = 0; i < len && i < 48; i++) Serial.printf(" %02X", cobs[i]);
+  Serial.println();
+
   uint8_t decoded[alive_BiometricFrame_size];
   size_t dlen = cobs_decode(cobs, len, decoded);
-  if (dlen == 0) return;
+  if (dlen == 0) { Serial.println("[rx] COBS decode FAILED"); return; }
 
   alive_BiometricFrame f = alive_BiometricFrame_init_zero;
   pb_istream_t is = pb_istream_from_buffer(decoded, dlen);
-  if (!pb_decode(&is, alive_BiometricFrame_fields, &f)) return;
+  if (!pb_decode(&is, alive_BiometricFrame_fields, &f)) {
+    Serial.println("[rx] protobuf decode FAILED");
+    return;
+  }
 
-  // Republish the raw protobuf on the biometrics topic at QoS 0.
-  mqtt.publish(TOPIC_BIOMETRICS, decoded, dlen, false);
-
-  // Human-readable mirror for debugging.
-  Serial.printf("seq=%u roll=%.1f pitch=%.1f yaw=%.1f imu=%d\n",
+  Serial.printf("[frame] seq=%u roll=%.1f pitch=%.1f yaw=%.1f imu=%d\n",
                 f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid);
+
+  if (!mqtt.connected()) connectMqtt();
+
+  // Production stream: raw protobuf on alive/biometrics (QoS 0)
+  bool ok = mqtt.publish(TOPIC_BIOMETRICS, decoded, dlen, false);
+
+  // Debug mirror: human-readable JSON on alive/biometrics/json
+  // (doc 3.2.3 - JSON retained as a debug-mode encoding). Lets you watch the
+  // stream with a plain mosquitto_sub during the demo.
+  char json[128];
+  int jlen = snprintf(json, sizeof(json),
+      "{\"seq\":%u,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"imu\":%d}",
+      f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid);
+  mqtt.publish("alive/biometrics/json", (uint8_t*)json, jlen, false);
+
+  Serial.printf("[mqtt] publish %s\n", ok ? "OK" : "FAIL");
 }
 
-// Pull bytes from the STM32, split on 0x00, hand complete blocks off.
+// Pull bytes from the STM32, split COBS frames on the 0x00 delimiter.
+static uint32_t total_bytes = 0;
+static uint32_t zero_count  = 0;
 static void pumpUart() {
   while (STM32_UART.available()) {
     uint8_t b = STM32_UART.read();
+    total_bytes++;
     if (b == 0x00) {
+      zero_count++;
       if (rx_len > 0) handleFrame(rx_frame, rx_len);
       rx_len = 0;
     } else if (rx_len < sizeof(rx_frame)) {
       rx_frame[rx_len++] = b;
     } else {
-      rx_len = 0;   // overflow, resync on next delimiter
+      rx_len = 0; // overflow, resync on next delimiter
     }
   }
 }
@@ -146,4 +176,13 @@ void loop() {
   if (!mqtt.connected()) connectMqtt();
   mqtt.loop();
   pumpUart();
+
+  // Heartbeat every 3s - shows total bytes received from STM32
+  static uint32_t last_hb = 0;
+  if (millis() - last_hb > 3000) {
+    last_hb = millis();
+    Serial.printf("[heartbeat] uart_bytes=%lu zero_bytes=%lu buf_len=%d mqtt=%s\n",
+                  total_bytes, zero_count, (int)rx_len,
+                  mqtt.connected() ? "OK" : "DISCONNECTED");
+  }
 }

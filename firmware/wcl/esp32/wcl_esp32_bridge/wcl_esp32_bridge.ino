@@ -129,10 +129,20 @@ static void handleFrame(const uint8_t* cobs, size_t len) {
   // Debug mirror: human-readable JSON on alive/biometrics/json
   // (doc 3.2.3 - JSON retained as a debug-mode encoding). Lets you watch the
   // stream with a plain mosquitto_sub during the demo.
-  char json[128];
+  // Full biometric schema - all channels present now so the subscriber (UE5)
+  // is written once against the final field set. Channels not yet live report
+  // 0 with their *_valid flag = 0; they flip to real values as sensors come
+  // online (HR when the MAX30102 is soldered, GSR when its front end is added).
+  char json[192];
   int jlen = snprintf(json, sizeof(json),
-      "{\"seq\":%u,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"imu\":%d}",
-      f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid);
+      "{\"seq\":%u,"
+      "\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"imu_valid\":%d,"
+      "\"hr\":%.1f,\"hr_valid\":%d,"
+      "\"gsr\":%.3f,\"gsr_valid\":%d}",
+      f.seq,
+      f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid,
+      f.hr_bpm, f.hr_valid,
+      f.gsr_conductance, f.gsr_valid);
   mqtt.publish("alive/biometrics/json", (uint8_t*)json, jlen, false);
 
   Serial.printf("[mqtt] publish %s\n", ok ? "OK" : "FAIL");

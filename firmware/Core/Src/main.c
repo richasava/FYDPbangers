@@ -42,6 +42,12 @@
 #define ACCEL_LSB_PER_G   16384.0f  // AFS_SEL=0 -> +/-2g
 #define GYRO_LSB_PER_DPS  131.0f    // FS_SEL=0  -> +/-250 deg/s
 
+/* MAX30102 PPG / pulse-oximeter (I2C, shares bus with MPU) */
+#define MAX_ADDR        (0x57 << 1) // HAL 8-bit address = 0xAE
+#define MAX_REG_PARTID  0xFF        // Part ID register (WHO_AM_I equivalent)
+#define MAX_PARTID      0x15        // expected Part ID value
+#define MAX_REG_REV     0xFE        // Revision ID register
+
 #define SAMPLE_PERIOD_MS  100       // 10 Hz for now; bump to 10ms (100 Hz) later
 /* USER CODE END PD */
 
@@ -143,6 +149,46 @@ static int mpu_read_all(int16_t *ax, int16_t *ay, int16_t *az,
     return 1;
 }
 
+/* ---- I2C bus scanner (diagnostic) ---------------------------------------- */
+
+/**
+ * @brief  Probe every 7-bit I2C address and print which ones ACK.
+ *         Use during bring-up to confirm a sensor is physically on the bus.
+ *         Expect 0x68 (MPU-6050) and 0x57 (MAX30102) when both are wired.
+ */
+static void i2c_scan(void)
+{
+    printf("I2C scan:");
+    for (uint8_t addr = 1; addr < 128; addr++) {
+        if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(addr << 1), 2, 5) == HAL_OK) {
+            printf(" 0x%02X", addr);
+        }
+    }
+    printf("  (done)\r\n");
+}
+
+/* ---- MAX30102 PPG bring-up ----------------------------------------------- */
+
+/**
+ * @brief  Probe the MAX30102 by reading its Part ID register (WHO_AM_I).
+ *         Confirms the sensor is present and responding on I2C before any
+ *         streaming/FIFO configuration is added.
+ * @return 1 if PART_ID reads the expected 0x15, else 0.
+ */
+static int max30102_probe(void)
+{
+    uint8_t id = 0, rev = 0;
+    HAL_StatusTypeDef st =
+        HAL_I2C_Mem_Read(&hi2c1, MAX_ADDR, MAX_REG_PARTID, 1, &id, 1, 100);
+    if (st != HAL_OK) {
+        printf("MAX30102 I2C error (no ACK at 0x57) - check wiring/pullups\r\n");
+        return 0;
+    }
+    HAL_I2C_Mem_Read(&hi2c1, MAX_ADDR, MAX_REG_REV, 1, &rev, 1, 100);
+    printf("MAX30102 PART_ID=0x%02X (expect 0x15), REV_ID=0x%02X\r\n", id, rev);
+    return (id == MAX_PARTID);
+}
+
 /* ---- IMU conditioning: calibration + complementary filter (F4, F8) ------- */
 
 /* Per-session accel zero-offset (roll/pitch) captured at rest. */
@@ -161,10 +207,14 @@ static float roll_filt  = 0.0f;
 static float pitch_filt = 0.0f;
 static float yaw_filt   = 0.0f;   /* short-term-relative, starts at 0 */
 
-/* Complementary-filter weight. 0.98 trusts the gyro for fast motion and lets
- * the accelerometer (gravity) slowly correct roll/pitch drift. This fuses the
- * two sensors and is the F8 conditioning for the motion channel. */
-#define COMP_ALPHA  0.98f
+/* Complementary-filter weight. The gyro gives fast, smooth response; the
+ * accelerometer (gravity) is drift-free and corrects roll/pitch back to truth.
+ * At 10 Hz, 0.98 corrects too slowly (~5 s constant) so residual gyro bias makes
+ * roll creep while still. 0.95 anchors roll/pitch to gravity ~2.6x faster and
+ * cuts the steady-state bias offset by the same factor, so the stream is stable
+ * at rest while still tracking real motion. Lower further (0.90) if it still
+ * creeps; raise toward 0.98 only if accel noise during motion is a problem. */
+#define COMP_ALPHA  0.95f
 
 /* Yaw zero-rate deadband (deg/s). Yaw has no absolute reference (doc 3.1.5), so
  * residual gyro bias would make it creep while stationary. Below this threshold
@@ -280,6 +330,16 @@ int main(void)
       }
   }
   printf("MPU-6050 OK (WHO_AM_I=0x68, gyro PLL clock)\r\n");
+
+  // Scan the I2C bus - shows every device that ACKs (expect 0x68 and 0x57).
+  i2c_scan();
+
+  // MAX30102 PPG bring-up: confirm the sensor answers on I2C (Part ID = 0x15).
+  if (max30102_probe()) {
+      printf("MAX30102 OK (PPG sensor detected)\r\n");
+  } else {
+      printf("MAX30102 not found - check wiring / 0x57 address\r\n");
+  }
 
   if (WCL_Init()) {
       printf("WCL OK (protobuf+COBS)\r\n");

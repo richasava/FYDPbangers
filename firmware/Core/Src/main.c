@@ -48,7 +48,7 @@
 #define MAX_PARTID      0x15        // expected Part ID value
 #define MAX_REG_REV     0xFE        // Revision ID register
 
-#define SAMPLE_PERIOD_MS  100       // 10 Hz for now; bump to 10ms (100 Hz) later
+#define SAMPLE_PERIOD_MS  10        // 100 Hz IMU (N2: minimum 100 Hz)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/

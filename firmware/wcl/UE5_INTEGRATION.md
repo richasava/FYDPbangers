@@ -55,7 +55,8 @@ real benefit at this data rate.
 Broker port : 1883
 Transport   : MQTT over TCP, anonymous (no auth on the lab network)
 QoS         : 0 for the biometric stream (self-refreshing, drop-tolerant)
-Rate        : ~10 Hz now (100 Hz once the timer scheduler lands)
+Rate        : 100 Hz (N2 minimum, via HAL_Delay — jitter ≤1ms; deterministic
+              sub-ms jitter requires the TIM interrupt scheduler, planned next)
 ```
 
 **Broker host depends on where UE5 runs relative to Mosquitto:**

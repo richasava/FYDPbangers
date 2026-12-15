@@ -64,9 +64,9 @@ def _parse_host_port(spec: str) -> Tuple[str, int]:
 def _format_biometric_json(f: an.BiometricFrame) -> bytes:
     return (
         f'{{"seq":{f.seq},"roll":{f.imu_roll:.1f},"pitch":{f.imu_pitch:.1f},'
-        f'"yaw":{f.imu_yaw:.1f},"imu":{int(f.imu_valid)},'
-        f'"hr_bpm":{f.hr_bpm:.1f},"hr_valid":{int(f.hr_valid)},'
-        f'"gsr_conductance":{f.gsr_conductance:.3f},"gsr_valid":{int(f.gsr_valid)}}}'
+        f'"yaw":{f.imu_yaw:.1f},"imu_valid":{int(f.imu_valid)},'
+        f'"hr":{f.hr_bpm:.1f},"hr_valid":{int(f.hr_valid)},'
+        f'"gsr":{f.gsr_conductance:.3f},"gsr_valid":{int(f.gsr_valid)}}}'
     ).encode("utf-8")
 
 

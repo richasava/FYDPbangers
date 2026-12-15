@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/Actor.h"
+#include "TiltPlatformActorBase.h"
 #include "HAL/CriticalSection.h"
 #include "Interfaces/IPv4/IPv4Endpoint.h"
 #include "Serialization/ArrayReader.h"
@@ -29,11 +29,16 @@ struct FImuFrame
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnImuFrameReceived, float, RollDeg, float, PitchDeg, float, YawDeg);
 
 // Drop this actor into a level and press Play: it opens a UDP socket,
-// listens for IMU frames (see fake_imu_sender.py for the wire format),
-// and applies the received orientation to VisualMesh every tick. Also
-// broadcasts OnImuFrameReceived for HUD/telemetry widgets to bind to.
+// listens for IMU frames (see fake_imu_sender.py for the wire format), and
+// applies the received orientation to the tilt platform (see
+// ATiltPlatformActorBase) every tick. Also broadcasts OnImuFrameReceived for
+// HUD/telemetry widgets to bind to.
+//
+// This is the offline/no-hardware path: for the real Mosquitto/MQTT
+// biometrics stream, use AFinalDemoActor instead, which is the same
+// platform driven by live wearable data.
 UCLASS()
-class ALIVEGAME_API AImuVisualizerActor : public AActor
+class ALIVEGAME_API AImuVisualizerActor : public ATiltPlatformActorBase
 {
 	GENERATED_BODY()
 
@@ -47,35 +52,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Network")
 	int32 ListenPort = 9999;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Network")
-	bool bApplyRotationToMesh = true;
-
-	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
-	float LastRollDeg = 0.f;
-
-	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
-	float LastPitchDeg = 0.f;
-
-	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
-	float LastYawDeg = 0.f;
-
-	// Time between the frame's own timestamp and when the game thread
-	// applied it -- this is the number to put on the telemetry HUD to
-	// verify N1 (motion latency <= 100 ms).
-	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
-	float LastFrameAgeMs = 0.f;
-
-	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
-	int32 FramesReceived = 0;
-
 	UPROPERTY(BlueprintAssignable, Category = "ALIVE|Telemetry")
 	FOnImuFrameReceived OnImuFrameReceived;
-
-	UPROPERTY(VisibleAnywhere, Category = "ALIVE")
-	TObjectPtr<USceneComponent> Root;
-
-	UPROPERTY(VisibleAnywhere, Category = "ALIVE")
-	TObjectPtr<UStaticMeshComponent> VisualMesh;
 
 private:
 	void OnSocketDataReceived(const FArrayReaderPtr& ArrayReaderPtr, const FIPv4Endpoint& Endpoint);
@@ -86,5 +64,4 @@ private:
 	FCriticalSection FrameLock;
 	FImuFrame PendingFrame;
 	bool bHasPendingFrame = false;
-	double AppStartTimeSeconds = 0.0;
 };

@@ -4,32 +4,15 @@
 #include "Common/UdpSocketReceiver.h"
 #include "IPAddress.h"
 #include "SocketSubsystem.h"
-#include "Components/StaticMeshComponent.h"
-#include "UObject/ConstructorHelpers.h"
 
 AImuVisualizerActor::AImuVisualizerActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
-
-	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
-	SetRootComponent(Root);
-
-	VisualMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("VisualMesh"));
-	VisualMesh->SetupAttachment(Root);
-
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMeshAsset(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	if (CubeMeshAsset.Succeeded())
-	{
-		VisualMesh->SetStaticMesh(CubeMeshAsset.Object);
-	}
-	VisualMesh->SetWorldScale3D(FVector(1.0f, 0.6f, 0.2f)); // flat-ish, like a wearable puck
 }
 
 void AImuVisualizerActor::BeginPlay()
 {
-	Super::BeginPlay();
-
-	AppStartTimeSeconds = FPlatformTime::Seconds();
+	Super::BeginPlay(); // sets AppStartTimeSeconds
 
 	ListenSocket = FUdpSocketBuilder(TEXT("ImuListenSocket"))
 		.AsNonBlocking()
@@ -116,20 +99,6 @@ void AImuVisualizerActor::Tick(float DeltaSeconds)
 		return;
 	}
 
-	LastRollDeg = Frame.RollDeg;
-	LastPitchDeg = Frame.PitchDeg;
-	LastYawDeg = Frame.YawDeg;
-	FramesReceived++;
-
-	const double NowMs = (FPlatformTime::Seconds() - AppStartTimeSeconds) * 1000.0;
-	LastFrameAgeMs = static_cast<float>(NowMs - static_cast<double>(Frame.TimestampMs));
-
-	if (bApplyRotationToMesh)
-	{
-		// Roll -> X (forward axis), Pitch -> Y, Yaw -> Z, matching the
-		// firmware's roll/pitch/yaw convention from design doc Section 3.1.5.
-		VisualMesh->SetRelativeRotation(FRotator(Frame.PitchDeg, Frame.YawDeg, Frame.RollDeg));
-	}
-
+	ApplyTiltDegrees(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg, Frame.TimestampMs);
 	OnImuFrameReceived.Broadcast(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg);
 }

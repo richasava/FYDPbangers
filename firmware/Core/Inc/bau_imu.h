@@ -19,7 +19,7 @@ extern "C" {
 
 #define BAU_IMU_ACCEL_LSB_PER_G    16384.0f  /* AFS_SEL=0 -> +/-2g */
 #define BAU_IMU_GYRO_LSB_PER_DPS   131.0f    /* FS_SEL=0  -> +/-250 deg/s */
-#define BAU_IMU_COMP_ALPHA         0.98f     /* Complementary filter gyro weight */
+#define BAU_IMU_COMP_ALPHA         0.95f     /* Complementary filter gyro weight (matches main.c) */
 #define BAU_IMU_YAW_DEADBAND_DPS   1.5f      /* Ignore stationary gyro noise */
 #define BAU_IMU_RAD_TO_DEG         57.2957795f
 

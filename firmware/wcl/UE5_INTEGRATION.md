@@ -52,26 +52,57 @@ real benefit at this data rate.
 ### Connection
 
 ```
-Broker host : 192.168.137.1   (laptop Mobile Hotspot gateway; fixed)
 Broker port : 1883
 Transport   : MQTT over TCP, anonymous (no auth on the lab network)
 QoS         : 0 for the biometric stream (self-refreshing, drop-tolerant)
-Rate        : ~10 Hz now (100 Hz once the timer scheduler lands)
+Rate        : 100 Hz (N2 minimum, via HAL_Delay — jitter ≤1ms; deterministic
+              sub-ms jitter requires the TIM interrupt scheduler, planned next)
 ```
+
+**Broker host depends on where UE5 runs relative to Mosquitto:**
+
+| UE5 location | `Broker host` to use |
+|--------------|----------------------|
+| Same laptop that runs Mosquitto + hosts the hotspot | `127.0.0.1` (localhost) |
+| Different laptop, joined to the hotspot | `192.168.137.1` (the hotspot host's gateway) |
+
+The ESP32 always publishes to the broker's address (`192.168.137.1` when the
+broker is the hotspot host). The broker is the meeting point — the ESP32 and UE5
+are both just clients of it. `192.168.137.1` is only valid on/through the
+Windows Mobile Hotspot host machine; it is NOT a universal address.
+
+Recommended demo setup: run the hotspot + Mosquitto + UE5 all on one laptop, so
+UE5 uses `127.0.0.1` and the ESP32 uses `192.168.137.1`.
 
 ### JSON schema — `alive/biometrics/json`
 
 ```json
-{ "seq": 5969, "roll": -21.3, "pitch": -87.3, "yaw": 0.0, "imu": 1 }
+{ "seq": 5969,
+  "roll": -21.3, "pitch": -87.3, "yaw": 0.0, "imu_valid": 1,
+  "hr": 0.0, "hr_valid": 0,
+  "gsr": 0.000, "gsr_valid": 0 }
 ```
 
-| Field   | Type    | Units / range | Meaning |
-|---------|---------|---------------|---------|
-| `seq`   | uint32  | 0..2^32, wraps | Monotonic frame counter. Use to detect drops/reorder. |
-| `roll`  | float   | degrees, ~[-180,180] | Rotation about forward axis, **relative to calibrated rest = 0** |
-| `pitch` | float   | degrees, ~[-90,90]   | Tilt up/down, relative to rest = 0 |
-| `yaw`   | float   | degrees | Live via gyro integration. **Short-term-relative only** (doc 3.1.5) — accurate for turns/gestures over tens of seconds, then slowly drifts. Starts at 0 each session. Use for relative turn input, not absolute heading. |
-| `imu`   | 0/1     | bool | `1` = roll/pitch are valid this frame. Ignore motion if `0`. |
+This is the **frozen, complete schema** — every channel is always present. Fields
+whose sensor isn't live yet report `0` with their `*_valid` flag = `0`. When a
+sensor comes online the value becomes real and its flag flips to `1`; no schema
+change, so the subscriber code never has to be rewritten.
+
+| Field        | Type   | Units / range | Meaning |
+|--------------|--------|---------------|---------|
+| `seq`        | uint32 | 0..2^32, wraps | Monotonic frame counter. Use to detect drops/reorder. |
+| `roll`       | float  | degrees, ~[-180,180] | Rotation about forward axis, relative to calibrated rest = 0 |
+| `pitch`      | float  | degrees, ~[-90,90]   | Tilt up/down, relative to rest = 0 |
+| `yaw`        | float  | degrees | Gyro-integrated, **short-term-relative only** (doc 3.1.5). Turns/gestures over tens of seconds, then drifts. Starts at 0 each session. |
+| `imu_valid`  | 0/1    | bool | `1` = roll/pitch/yaw valid this frame |
+| `hr`         | float  | bpm | Heart rate (MAX30102 PPG). **`0` until sensor is live.** |
+| `hr_valid`   | 0/1    | bool | `1` once the PPG channel is producing a rate. Gate HR logic on this. |
+| `gsr`        | float  | normalized | Skin conductance vs baseline. **`0` until sensor is live.** |
+| `gsr_valid`  | 0/1    | bool | `1` once the GSR channel is live. Gate GSR logic on this. |
+
+**Always gate on the `*_valid` flags.** Read `hr` only when `hr_valid == 1`,
+etc. This lets UE5 be built and tested against the full schema today while HR/GSR
+still read 0, then light up automatically as the hardware channels come online.
 
 Notes for the engine side:
 - **Angles are already in degrees**, matching UE5's `FRotator` (which is

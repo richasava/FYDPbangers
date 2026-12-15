@@ -176,9 +176,9 @@ class TestAliveCliSimulator(unittest.TestCase):
         self.assertIsNotNone(decoded)
         self.assertTrue(decoded.imu_valid)
 
-        # Verify JSON mirror parses cleanly and contains all biometric keys
+        # Verify JSON mirror parses cleanly and contains all biometric keys (matching wcl_esp32_bridge.ino)
         parsed_json = json.loads(json_msgs[-1].decode("utf-8"))
-        for key in ("seq", "roll", "pitch", "yaw", "imu", "hr_bpm", "hr_valid", "gsr_conductance", "gsr_valid"):
+        for key in ("seq", "roll", "pitch", "yaw", "imu_valid", "hr", "hr_valid", "gsr", "gsr_valid"):
             self.assertIn(key, parsed_json)
 
 

@@ -40,7 +40,7 @@ size_t cobs_decode(const uint8_t *src, size_t srclen, uint8_t *dst)
 
     while (read_idx < srclen) {
         uint8_t code = src[read_idx];
-        if (code == 0 || read_idx + code > srclen + 1) {
+        if (code == 0 || read_idx + code > srclen) {
             return 0;                     /* malformed */
         }
         read_idx++;
@@ -60,7 +60,7 @@ size_t cobs_decode_max(const uint8_t *src, size_t srclen, uint8_t *dst, size_t d
 
     while (read_idx < srclen) {
         uint8_t code = src[read_idx];
-        if (code == 0 || read_idx + code > srclen + 1) {
+        if (code == 0 || read_idx + code > srclen) {
             return 0; /* malformed */
         }
         read_idx++;

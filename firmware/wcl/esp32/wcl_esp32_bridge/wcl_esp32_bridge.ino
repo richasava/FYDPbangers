@@ -108,18 +108,22 @@ static void handleFrame(const uint8_t* cobs, size_t len) {
   Serial.println();
 
   uint8_t decoded[alive_BiometricFrame_size];
-  size_t dlen = cobs_decode(cobs, len, decoded);
-  if (dlen == 0) { Serial.println("[rx] COBS decode FAILED"); return; }
+  bool is_empty_proto = (len == 1 && cobs[0] == 0x01);
+  size_t dlen = is_empty_proto ? 0 : cobs_decode_max(cobs, len, decoded, sizeof(decoded));
+  if (!is_empty_proto && dlen == 0) { Serial.println("[rx] COBS decode FAILED"); return; }
 
   alive_BiometricFrame f = alive_BiometricFrame_init_zero;
-  pb_istream_t is = pb_istream_from_buffer(decoded, dlen);
-  if (!pb_decode(&is, alive_BiometricFrame_fields, &f)) {
-    Serial.println("[rx] protobuf decode FAILED");
-    return;
+  if (dlen > 0) {
+    pb_istream_t is = pb_istream_from_buffer(decoded, dlen);
+    if (!pb_decode(&is, alive_BiometricFrame_fields, &f)) {
+      Serial.println("[rx] protobuf decode FAILED");
+      return;
+    }
   }
 
-  Serial.printf("[frame] seq=%u roll=%.1f pitch=%.1f yaw=%.1f imu=%d\n",
-                f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid);
+  Serial.printf("[frame] seq=%lu roll=%.1f pitch=%.1f yaw=%.1f imu=%d hr=%.1f(%d) gsr=%.3f(%d)\n",
+                (unsigned long)f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid,
+                f.hr_bpm, f.hr_valid, f.gsr_conductance, f.gsr_valid);
 
   if (!mqtt.connected()) connectMqtt();
 
@@ -129,11 +133,15 @@ static void handleFrame(const uint8_t* cobs, size_t len) {
   // Debug mirror: human-readable JSON on alive/biometrics/json
   // (doc 3.2.3 - JSON retained as a debug-mode encoding). Lets you watch the
   // stream with a plain mosquitto_sub during the demo.
-  char json[128];
+  char json[224];
   int jlen = snprintf(json, sizeof(json),
-      "{\"seq\":%u,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"imu\":%d}",
-      f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid);
-  mqtt.publish("alive/biometrics/json", (uint8_t*)json, jlen, false);
+      "{\"seq\":%lu,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"imu\":%d,"
+      "\"hr_bpm\":%.1f,\"hr_valid\":%d,\"gsr_conductance\":%.3f,\"gsr_valid\":%d}",
+      (unsigned long)f.seq, f.imu_roll, f.imu_pitch, f.imu_yaw, f.imu_valid,
+      f.hr_bpm, f.hr_valid, f.gsr_conductance, f.gsr_valid);
+  if (jlen > 0 && jlen < (int)sizeof(json)) {
+    mqtt.publish("alive/biometrics/json", (uint8_t*)json, jlen, false);
+  }
 
   Serial.printf("[mqtt] publish %s\n", ok ? "OK" : "FAIL");
 }

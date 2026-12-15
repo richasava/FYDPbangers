@@ -14,11 +14,29 @@
 #define WCL_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+typedef enum {
+    WCL_TRANSPORT_UART = 0,
+    WCL_TRANSPORT_USB_CDC = 1
+} wcl_transport_mode_t;
+
+/** Optional transport transmit callback (used for USB CDC fallback). */
+typedef bool (*wcl_tx_fn_t)(const uint8_t *data, size_t len, void *ctx);
+
+typedef struct {
+    uint32_t tx_ok;
+    uint32_t tx_fail;
+    uint32_t rx_ok;
+    uint32_t rx_cobs_err;
+    uint32_t rx_pb_err;
+    uint32_t rx_overflow;
+} wcl_stats_t;
 
 /**
  * @brief Configure USART1 (PA9/PA10) and internal WCL state.
@@ -28,7 +46,16 @@ extern "C" {
 bool WCL_Init(void);
 
 /**
- * @brief Encode one biometric frame and transmit it to the ESP32.
+ * @brief Switch active outbound transport between USART1 (ESP32) and USB CDC fallback.
+ *        Passing WCL_TRANSPORT_UART reverts to USART1.
+ */
+void WCL_SetTransport(wcl_transport_mode_t mode, wcl_tx_fn_t cdc_tx_fn, void *ctx);
+
+/** Query the currently active transport mode. */
+wcl_transport_mode_t WCL_GetTransport(void);
+
+/**
+ * @brief Encode one biometric frame and transmit it to the ESP32 (or USB CDC fallback).
  *
  * Channels that are not yet implemented should be passed with their *_valid
  * flag false; the AGE will ignore them. During BAU bring-up only motion is
@@ -40,11 +67,26 @@ bool WCL_Init(void);
  * @param hr_valid        true once the PPG channel is live.
  * @param gsr             normalized skin conductance; ignored unless gsr_valid.
  * @param gsr_valid       true once the GSR channel is live.
- * @return true if the frame was encoded and handed to the UART.
+ * @return true if the frame was encoded and handed to the active transport.
  */
 bool WCL_SendBiometricFrame(float roll, float pitch, float yaw, bool imu_valid,
                             float hr_bpm, bool hr_valid,
                             float gsr, bool gsr_valid);
+
+/**
+ * @brief Feed one received byte from USART1 / USB CDC into the COBS+protobuf RX state machine.
+ *        Complete valid alive.HapticCommand frames are queued for WCL_PollHapticCommand().
+ */
+void WCL_RxByte(uint8_t byte);
+
+/**
+ * @brief Pop the oldest decoded inbound HapticCommand, if any.
+ * @return true if a command was dequeued into the output parameters.
+ */
+bool WCL_PollHapticCommand(uint32_t *event_id, uint32_t *intensity, uint32_t *duration_ms);
+
+/** Copy current TX/RX counters for diagnostics and verification. */
+void WCL_GetStats(wcl_stats_t *out_stats);
 
 #ifdef __cplusplus
 }

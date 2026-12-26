@@ -61,6 +61,8 @@ class _FfiWclStats(Structure):
         ("rx_cobs_err", c_uint32),
         ("rx_pb_err", c_uint32),
         ("rx_overflow", c_uint32),
+        ("rx_uart_err", c_uint32),
+        ("rx_restarts", c_uint32),
     ]
 
 
@@ -162,6 +164,8 @@ class WclStats:
     rx_cobs_err: int
     rx_pb_err: int
     rx_overflow: int
+    rx_uart_err: int
+    rx_restarts: int
 
 
 @dataclass
@@ -550,7 +554,10 @@ class Wcl:
     def stats() -> WclStats:
         s = _FfiWclStats()
         LIB.ffi_wcl_get_stats(byref(s))
-        return WclStats(s.tx_ok, s.tx_fail, s.rx_ok, s.rx_cobs_err, s.rx_pb_err, s.rx_overflow)
+        return WclStats(
+            s.tx_ok, s.tx_fail, s.rx_ok, s.rx_cobs_err, s.rx_pb_err,
+            s.rx_overflow, s.rx_uart_err, s.rx_restarts,
+        )
 
 
 # ---------------- BAU DSP & Scheduler ----------------

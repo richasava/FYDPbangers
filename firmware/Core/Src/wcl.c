@@ -22,7 +22,7 @@
 /* Set to 1 to hex-dump each encoded frame over the debug console (USART2).
  * Turn off (0) once the link is confirmed working. */
 #ifndef WCL_DEBUG_DUMP
-#define WCL_DEBUG_DUMP  1
+#define WCL_DEBUG_DUMP  0
 #endif
 
 /* ---------- configuration ------------------------------------------------- */
@@ -38,6 +38,8 @@
 
 /* USART1 handle -- owned entirely by this module, never declared in main.c */
 static UART_HandleTypeDef hwcl;
+static uint8_t            uart_rx_byte = 0u;
+static volatile bool      uart_rx_armed = false;
 
 /* Monotonic frame sequence counter */
 static uint32_t wcl_seq = 0;
@@ -64,6 +66,17 @@ static wcl_stats_t wcl_stats = {0};
 
 /* ---------- USART1 init ---------------------------------------------------- */
 /* Done by hand (not CubeMX) so regenerating the .ioc won't clobber this.      */
+static bool wcl_uart_arm_rx(void)
+{
+    if (HAL_UART_Receive_IT(&hwcl, &uart_rx_byte, 1u) != HAL_OK) {
+        uart_rx_armed = false;
+        return false;
+    }
+    uart_rx_armed = true;
+    wcl_stats.rx_restarts++;
+    return true;
+}
+
 static bool wcl_uart_init(void)
 {
     __HAL_RCC_GPIOA_CLK_ENABLE();
@@ -86,7 +99,13 @@ static bool wcl_uart_init(void)
     hwcl.Init.HwFlowCtl    = UART_HWCONTROL_NONE;
     hwcl.Init.OverSampling = UART_OVERSAMPLING_16;
 
-    return (HAL_UART_Init(&hwcl) == HAL_OK);
+    if (HAL_UART_Init(&hwcl) != HAL_OK) {
+        return false;
+    }
+
+    HAL_NVIC_SetPriority(USART1_IRQn, 5u, 0u);
+    HAL_NVIC_EnableIRQ(USART1_IRQn);
+    return wcl_uart_arm_rx();
 }
 
 /* ---------- public API ---------------------------------------------------- */
@@ -101,6 +120,7 @@ bool WCL_Init(void)
     rx_dropping   = false;
     rx_q_head     = 0u;
     rx_q_tail     = 0u;
+    uart_rx_armed = false;
     memset(&wcl_stats, 0, sizeof(wcl_stats));
 
     bool ok = wcl_uart_init();
@@ -109,6 +129,35 @@ bool WCL_Init(void)
            (unsigned)WCL_UART_BAUD);
 #endif
     return ok;
+}
+
+void WCL_UART_IRQHandler(void)
+{
+    HAL_UART_IRQHandler(&hwcl);
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart != &hwcl) {
+        return;
+    }
+
+    uart_rx_armed = false;
+    WCL_RxByte(uart_rx_byte);
+    (void)wcl_uart_arm_rx();
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart != &hwcl) {
+        return;
+    }
+
+    uart_rx_armed = false;
+    rx_cobs_len = 0u;
+    rx_dropping = false;
+    wcl_stats.rx_uart_err++;
+    (void)wcl_uart_arm_rx();
 }
 
 void WCL_SetTransport(wcl_transport_mode_t mode, wcl_tx_fn_t cdc_tx_fn, void *ctx)
@@ -171,6 +220,9 @@ bool WCL_SendBiometricFrame(float roll,  float pitch, float yaw,  bool imu_valid
     if (wcl_transport == WCL_TRANSPORT_USB_CDC && wcl_cdc_tx_fn != NULL) {
         ok = wcl_cdc_tx_fn(cobs_buf, n, wcl_cdc_ctx);
     } else {
+        if (!uart_rx_armed) {
+            (void)wcl_uart_arm_rx();
+        }
         ok = (HAL_UART_Transmit(&hwcl, cobs_buf, (uint16_t)n, 20) == HAL_OK);
     }
 

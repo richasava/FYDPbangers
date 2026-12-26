@@ -27,13 +27,12 @@
 
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include "wcl_ascii_secrets.h"
 
-// ---- Fill these in ---------------------------------------------------------
-static const char* WIFI_SSID  = "Elora_House";
-static const char* WIFI_PASS  = "RogersElora";
-static const char* MQTT_HOST  = "10.130.6.244";   // host PC LAN IP
-static const int   MQTT_PORT  = 1883;
-// ---------------------------------------------------------------------------
+static const char* WIFI_SSID = ALIVE_WIFI_SSID;
+static const char* WIFI_PASS = ALIVE_WIFI_PASS;
+static const char* MQTT_HOST = ALIVE_MQTT_HOST;
+static const int MQTT_PORT = ALIVE_MQTT_PORT;
 
 #define STM32_UART   Serial1
 #define STM32_BAUD   115200

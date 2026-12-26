@@ -358,6 +358,8 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   uint32_t consec_failures = 0;
   uint32_t last_tick = HAL_GetTick();
+  uint32_t last_tx_error_log = 0;
+  uint32_t stream_frame_count = 0;
 
   while (1)
   {
@@ -415,11 +417,17 @@ int main(void)
     if (!WCL_SendBiometricFrame(roll_filt, pitch_filt, yaw_filt, /*imu_valid=*/true,
                                 0.0f, /*hr_valid=*/false,
                                 0.0f, /*gsr_valid=*/false)) {
-        printf("WCL tx FAIL\r\n");
+        if ((now - last_tx_error_log) >= 1000u) {
+            printf("WCL tx unavailable; retrying\r\n");
+            last_tx_error_log = now;
+        }
     }
 
-    // --- USART2: debug mirror to ST-Link VCP ---
-    printf("roll=%6.1f  pitch=%6.1f  yaw=%6.1f\r\n", roll_filt, pitch_filt, yaw_filt);
+    // Throttled debug mirror. Per-frame printing at 100 Hz can stall sampling.
+    stream_frame_count++;
+    if ((stream_frame_count % 100u) == 0u) {
+        printf("roll=%6.1f  pitch=%6.1f  yaw=%6.1f\r\n", roll_filt, pitch_filt, yaw_filt);
+    }
 
     HAL_Delay(SAMPLE_PERIOD_MS);
   }

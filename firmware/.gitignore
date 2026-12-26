@@ -7,3 +7,5 @@ build/
 *.map
 .settings/
 RemoteSystemsTempFiles/
+wcl/esp32/wcl_esp32_bridge/wcl_secrets.h
+wcl/esp32/wcl_ascii_bridge/wcl_ascii_secrets.h

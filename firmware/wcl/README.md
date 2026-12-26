@@ -107,8 +107,10 @@ Install and run Mosquitto:
 mosquitto -v
 ```
 
-Set `MQTT_HOST` in the `.ino` to the host PC's LAN IP, and fill in `WIFI_SSID` /
-`WIFI_PASS`.
+Copy `wcl_secrets.example.h` to `wcl_secrets.h`, then set the Wi-Fi name,
+password, and broker address in that local file. Git ignores `wcl_secrets.h` so
+credentials are not committed. Rotate the old lab passwords because they were
+previously stored in repository history.
 
 > The broker is currently unauthenticated (anonymous, port 1883). Fine for a
 > closed lab network; before any shared/exposed deployment, enable a
@@ -125,8 +127,9 @@ Set `MQTT_HOST` in the `.ino` to the host PC's LAN IP, and fill in `WIFI_SSID` /
    mosquitto_sub -h localhost -t alive/biometrics -v
    ```
 
-   You'll see raw protobuf bytes. The ESP32 serial console prints the decoded
-   `roll/pitch/yaw` for a readable sanity check.
+   The serial console prints one status line every three seconds. Disconnect
+   Wi-Fi, the broker, or either UART wire and verify the counters continue and
+   the stream resumes after reconnection.
 4. Test the reverse path — publish a haptic command (once you generate a valid
    encoded `HapticCommand` payload) to `alive/haptics` and confirm the STM32
    receives it over USART1.
@@ -134,8 +137,9 @@ Set `MQTT_HOST` in the `.ino` to the host PC's LAN IP, and fill in `WIFI_SSID` /
 ## Status / next steps
 
 - [x] Protobuf schema, COBS framing, STM32 TX path, ESP32 UART->MQTT bridge.
-- [ ] STM32 **RX** path: parse inbound `alive/haptics` frames on USART1 (IRQ/DMA)
-      and drive the vibration motor (F7).
+- [x] STM32 USART1 interrupt RX, COBS/protobuf haptic parsing, UART error reset,
+      and automatic receive re-arming.
+- [ ] Connect queued haptic commands to the vibration motor PWM output (F7).
 - [ ] Move `WCL_SendBiometricFrame` onto the 100 Hz timer scheduler (N2) and swap
       blocking TX for `HAL_UART_Transmit_DMA`.
 - [ ] Populate `yaw` (gyro integration + startup bias estimate), then HR and GSR.

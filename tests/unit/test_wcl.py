@@ -37,6 +37,7 @@ class TestWcl(unittest.TestCase):
         self.assertEqual(an.HalMock.gpio_pins(), 0x0200 | 0x0400)  # PA9 | PA10
         self.assertEqual(an.HalMock.gpio_alt(), 7)                 # AF7_USART1
         self.assertEqual(an.Wcl.get_transport(), an.WclTransport.UART)
+        self.assertEqual(an.Wcl.stats().rx_restarts, 1)
 
         an.HalMock.reset()
         an.HalMock.set_uart_init_status(an.HalStatus.ERROR)

@@ -27,12 +27,10 @@ ABallPlayerPawn::ABallPlayerPawn()
 	BallMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	BallMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	BallMesh->SetSimulatePhysics(true);
-	BallMesh->BodyInstance.bUseCCD = true; // fast-rolling ball shouldn't tunnel through the platform
-	// Damping bleeds off runaway speed/spin instead of letting it build up
-	// across collisions -- without this the ball tends to skid and bounce
-	// off the platform/walls rather than settle into a roll.
-	BallMesh->SetLinearDamping(0.5f);
-	BallMesh->SetAngularDamping(0.3f);
+	BallMesh->BodyInstance.bUseCCD = true;
+	BallMesh->SetMassOverrideInKg(NAME_None, 2.f, true);
+	BallMesh->SetLinearDamping(LinearDamping);
+	BallMesh->SetAngularDamping(AngularDamping);
 
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
 	SpringArm->SetupAttachment(RootComponent);
@@ -50,26 +48,43 @@ ABallPlayerPawn::ABallPlayerPawn()
 	Camera->SetupAttachment(SpringArm, USpringArmComponent::SocketName);
 }
 
+void ABallPlayerPawn::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	BallMesh->SetWorldScale3D(FVector(BallScale));
+	BallMesh->SetLinearDamping(LinearDamping);
+	BallMesh->SetAngularDamping(AngularDamping);
+}
+
 void ABallPlayerPawn::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Works with whichever tilt-platform subclass is actually in the level --
-	// AImuVisualizerActor (UDP) or AFinalDemoActor (MQTT) -- without needing
-	// to know which one it is.
 	if (UWorld* World = GetWorld())
 	{
 		for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 		{
+			Platform = *It;
 			SpringArm->SetWorldLocation(It->GetActorLocation());
 			break;
 		}
 	}
 
-	// Wherever GameMode/PlayerStart actually placed the ball -- the fall-off
-	// safety net teleports back here rather than tracking the platform
-	// itself, so it still works if the platform's own position changes.
 	SpawnLocation = GetActorLocation();
+	ResetBall();
+}
+
+void ABallPlayerPawn::ResetBall()
+{
+	if (Platform.IsValid())
+	{
+		const float BallRadius = BallMesh->Bounds.SphereRadius;
+		SpawnLocation = Platform->GetSafeBallSpawnLocation(BallRadius);
+	}
+
+	BallMesh->SetWorldLocation(SpawnLocation, false, nullptr, ETeleportType::TeleportPhysics);
+	BallMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 }
 
 void ABallPlayerPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -107,10 +122,14 @@ void ABallPlayerPawn::Tick(float DeltaSeconds)
 	if (TimeSinceBeginPlay > FallResetGracePeriod
 		&& BallMesh->GetComponentLocation().Z < SpawnLocation.Z - FallResetThreshold)
 	{
-		BallMesh->SetWorldLocation(SpawnLocation, false, nullptr, ETeleportType::TeleportPhysics);
-		BallMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
-		BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		ResetBall();
 		return;
+	}
+
+	const FVector Velocity = BallMesh->GetPhysicsLinearVelocity();
+	if (Velocity.SizeSquared() > FMath::Square(MaxLinearSpeed))
+	{
+		BallMesh->SetPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(MaxLinearSpeed));
 	}
 
 	if (FMath::IsNearlyZero(PendingForwardInput) && FMath::IsNearlyZero(PendingRightInput))

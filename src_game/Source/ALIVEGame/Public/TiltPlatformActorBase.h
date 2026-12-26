@@ -19,9 +19,38 @@ public:
 
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE")
+	// Returns a spawn point above the platform using its live collision bounds.
+	FVector GetSafeBallSpawnLocation(float BallRadius, float Clearance = 5.f) const;
+
+	UFUNCTION(BlueprintCallable, Category = "ALIVE|Input")
+	void RecenterYaw();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Input")
 	bool bApplyRotationToMesh = true;
+
+	// Yaw is still recorded for mini-games, but is disabled for basin physics
+	// by default because a 6-axis IMU yaw estimate drifts over time.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Input")
+	bool bApplyYawToPlatform = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Input", meta = (ClampMin = "1.0", ClampMax = "30.0"))
+	float MaxTiltDegrees = 12.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Input", meta = (ClampMin = "0.0", ClampMax = "5.0"))
+	float InputDeadZoneDegrees = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Input", meta = (ClampMin = "0.1"))
+	float TiltInterpSpeed = 7.f;
+
+	// Return to neutral when sensor frames stop so disconnects cannot leave the
+	// basin stuck at its last tilt.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Input", meta = (ClampMin = "0.05"))
+	float InputTimeoutSeconds = 0.35f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Input")
+	bool bInputFresh = false;
 
 	// World-space size of the platform mesh (X/Y = footprint, Z = thickness).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Platform")
@@ -80,6 +109,10 @@ protected:
 	void ApplyTiltDegrees(float RollDeg, float PitchDeg, float YawDeg, uint32 FrameTimestampMs);
 
 	double AppStartTimeSeconds = 0.0;
+	double LastInputTimeSeconds = -1.0;
+	FRotator TargetPlatformRotation = FRotator::ZeroRotator;
+	float YawCenterDegrees = 0.f;
+	bool bHasYawCenter = false;
 
 private:
 	// Repositions/rescales the boundary wall ring from PlatformScale,

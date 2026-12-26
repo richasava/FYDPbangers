@@ -7,7 +7,7 @@
 
 ATiltPlatformActorBase::ATiltPlatformActorBase()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -70,6 +70,46 @@ void ATiltPlatformActorBase::BeginPlay()
 	Super::BeginPlay();
 
 	AppStartTimeSeconds = FPlatformTime::Seconds();
+	LastInputTimeSeconds = -1.0;
+}
+
+void ATiltPlatformActorBase::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	const double NowSeconds = FPlatformTime::Seconds();
+	if (LastInputTimeSeconds >= 0.0)
+	{
+		const double FrameAgeSeconds = NowSeconds - LastInputTimeSeconds;
+		LastFrameAgeMs = static_cast<float>(FrameAgeSeconds * 1000.0);
+		bInputFresh = FrameAgeSeconds <= InputTimeoutSeconds;
+		if (!bInputFresh)
+		{
+			TargetPlatformRotation = FRotator::ZeroRotator;
+		}
+	}
+	else
+	{
+		bInputFresh = false;
+	}
+
+	if (bApplyRotationToMesh)
+	{
+		const FRotator Smoothed = FMath::RInterpTo(
+			VisualMesh->GetRelativeRotation(), TargetPlatformRotation, DeltaSeconds, TiltInterpSpeed);
+		VisualMesh->SetRelativeRotation(Smoothed);
+	}
+}
+
+FVector ATiltPlatformActorBase::GetSafeBallSpawnLocation(float BallRadius, float Clearance) const
+{
+	const FBoxSphereBounds Bounds = VisualMesh->Bounds;
+	return FVector(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z + Bounds.BoxExtent.Z + BallRadius + Clearance);
+}
+
+void ATiltPlatformActorBase::RecenterYaw()
+{
+	bHasYawCenter = false;
 }
 
 void ATiltPlatformActorBase::UpdateBoundaryWalls()
@@ -158,14 +198,26 @@ void ATiltPlatformActorBase::ApplyTiltDegrees(float RollDeg, float PitchDeg, flo
 	LastPitchDeg = PitchDeg;
 	LastYawDeg = YawDeg;
 	FramesReceived++;
+	LastInputTimeSeconds = FPlatformTime::Seconds();
+	LastFrameAgeMs = 0.f;
+	bInputFresh = true;
+	(void)FrameTimestampMs;
 
-	const double NowMs = (FPlatformTime::Seconds() - AppStartTimeSeconds) * 1000.0;
-	LastFrameAgeMs = static_cast<float>(NowMs - static_cast<double>(FrameTimestampMs));
-
-	if (bApplyRotationToMesh)
+	if (!bHasYawCenter)
 	{
-		// Roll -> X (forward axis), Pitch -> Y, Yaw -> Z, matching the
-		// firmware's roll/pitch/yaw convention from design doc Section 3.1.5.
-		VisualMesh->SetRelativeRotation(FRotator(PitchDeg, YawDeg, RollDeg));
+		YawCenterDegrees = YawDeg;
+		bHasYawCenter = true;
 	}
+
+	auto ApplyDeadZone = [this](float Value)
+	{
+		return FMath::Abs(Value) < InputDeadZoneDegrees ? 0.f : Value;
+	};
+
+	const float SafeRoll = FMath::Clamp(ApplyDeadZone(RollDeg), -MaxTiltDegrees, MaxTiltDegrees);
+	const float SafePitch = FMath::Clamp(ApplyDeadZone(PitchDeg), -MaxTiltDegrees, MaxTiltDegrees);
+	const float RelativeYaw = FMath::UnwindDegrees(YawDeg - YawCenterDegrees);
+	const float SafeYaw = bApplyYawToPlatform ? FMath::Clamp(RelativeYaw, -45.f, 45.f) : 0.f;
+
+	TargetPlatformRotation = FRotator(SafePitch, SafeYaw, SafeRoll);
 }

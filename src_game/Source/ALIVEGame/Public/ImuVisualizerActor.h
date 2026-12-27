@@ -48,6 +48,7 @@ public:
 	bool bKeyboard = false;
 	virtual bool IsKeyboardSim() const override { return bKeyboard; }
 	void ResetControls();
+	void SetKeyboardYawStop(float Degrees) { if (bKeyboard) Device.positiveYawStop = Degrees; }
 
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

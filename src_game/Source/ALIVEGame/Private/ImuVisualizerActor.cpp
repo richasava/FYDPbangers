@@ -128,6 +128,7 @@ void AImuVisualizerActor::ResetControls()
 {
 	if (!bKeyboard) return;
 	Device.Center();
+	Device.positiveYawStop.reset();
 	Device.armed = false;
 	Accumulator = 0.;
 	ClearInput();

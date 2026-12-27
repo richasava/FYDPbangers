@@ -81,6 +81,8 @@ bool FAliveArcadeTest::RunTest(const FString&)
 			}
 			TestEqual(TEXT("New session starts at stage zero"), Hub->StageIndex, 0);
 			TestEqual(TEXT("Fresh health"), Hub->Runner.health, 100);
+			TestEqual(TEXT("New session has no saved basin time"), Hub->Basin.seconds, 0.);
+			TestEqual(TEXT("New session has no dial charge"), Hub->Dial.held, 0.f);
 		});
 		Queue([this, Hub, Index, Key]()
 		{
@@ -91,6 +93,10 @@ bool FAliveArcadeTest::RunTest(const FString&)
 			if (!Controller || !Ball || !Platform) { AddError(TEXT("Missing gameplay actor")); return; }
 			if (Index == 0)
 			{
+				// Two short visits with a gap. A signal loss follows later in this round.
+				for (int j=0; j<20; ++j) Hub->UpdateBalanceBasin(.1f, j<10?0.:100.);
+				Hub->UpdateBalanceBasin(.1f, 101.);
+				TestEqual(TEXT("Exiting preserves basin charge"), Hub->Basin.seconds, 2., .001);
 				const auto* Goal = FindObject<UStaticMeshComponent>(Platform, TEXT("CenterGoal"));
 				if (TestNotNull(TEXT("Basin target"), Goal))
 				{
@@ -129,7 +135,7 @@ bool FAliveArcadeTest::RunTest(const FString&)
 				}
 				Key(EKeys::W, IE_Pressed);
 			}
-			Key(EKeys::D, IE_Pressed);
+			Key(Index==4 ? EKeys::E : EKeys::D, IE_Pressed);
 		}, .5f);
 		if (Index == 2)
 		{
@@ -137,15 +143,25 @@ bool FAliveArcadeTest::RunTest(const FString&)
 		}
 		Queue([this, Hub, Key, Capture, i, Index]()
 		{
-			Key(EKeys::D, IE_Released);
+			Key(Index==4 ? EKeys::E : EKeys::D, IE_Released);
 			if (!Hub.IsValid() || !Hub->TelemetryPlatform.IsValid()) return;
-			TestTrue(TEXT("Keyboard reached the platform"), Hub->TelemetryPlatform->LastRollDeg > 0.f);
+			if (Index==4)
+			{
+				TestTrue(TEXT("Holding E stops in the dial zone"), alive::DefusalDial::Contains(Hub->CurrentYaw));
+				TestTrue(TEXT("Dial is charging"), Hub->Dial.held > 0.f);
+			}
+			else TestTrue(TEXT("Keyboard reached the platform"), Hub->TelemetryPlatform->LastRollDeg > 0.f);
 			if (i < 6) Capture(Index + 1);
 			else
 			{
 				// Exercise the actual game rule functions with known poses, independent of frame rate.
 				Hub->CurrentStress = 1.f;
-				if (Index == 1)
+				if (Index == 0)
+				{
+					for (int j=0; j<31 && !Hub->bGameFinished; ++j) Hub->UpdateBalanceBasin(.1f, 88.);
+					TestTrue(TEXT("Two visits finish the basin challenge"), Hub->bGameFinished);
+				}
+				else if (Index == 1)
 				{
 					for (float Angle : {-20.f,20.f,-10.f,10.f,0.f})
 						for (int j=0; j<11 && !Hub->bGameFinished; ++j)
@@ -174,14 +190,23 @@ bool FAliveArcadeTest::RunTest(const FString&)
 				{
 					for (int j=0; j<70 && !Hub->bGameFinished; ++j)
 						Hub->UpdateBombDefusal(.1f, Hub->StageIndex==2?-9.f:0.f,
-							Hub->StageIndex==3?9.f:0.f, Hub->YawBaseline+15.f);
+							Hub->StageIndex==3?9.f:0.f, Hub->YawBaseline+11.f);
 					TestEqual(TEXT("Reached all four locks"),Hub->StageIndex,4);
 				}
 			}
 		}, .4f);
-		Queue([Key](){ Key(EKeys::X, IE_Pressed); });
-		Queue([this, Hub, Key]()
+		if (i==4)
 		{
+			Queue([this,Hub]()
+			{
+				if (Hub.IsValid()) TestEqual(TEXT("E alone opens dial lock"), Hub->StageIndex, 1);
+			}, .8f);
+		}
+		Queue([Key](){ Key(EKeys::X, IE_Pressed); });
+		Queue([this, Hub, Key, i]()
+		{
+			if (i==0 && Hub.IsValid())
+				TestTrue(TEXT("Signal loss keeps earned basin time"), Hub->Basin.seconds >= 1.999);
 			if (Hub.IsValid() && Hub->TelemetryPlatform.IsValid())
 				TestFalse(TEXT("Drop stops input"), Hub->TelemetryPlatform->bInputFresh);
 			Key(EKeys::X, IE_Released);

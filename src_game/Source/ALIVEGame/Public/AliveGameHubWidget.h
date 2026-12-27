@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Core/AliveRunner.h"
+#include "Core/AliveObjectives.h"
 #include "AliveGameHubWidget.generated.h"
 
 class ATiltPlatformActorBase;
@@ -73,6 +74,8 @@ private:
 	int32 HoveredCard = INDEX_NONE;
 	bool bKeyboardSource = false;
 	alive::Runner Runner;
+	alive::BasinScore Basin;
+	alive::DefusalDial Dial;
 	double StepRemainder = 0;
 	float PreviewTime = 0;
 	bool bHelp = false;
@@ -81,6 +84,7 @@ private:
 	void EnterGame(EAliveDraftGame NewGame);
 	void ResetGameState();
 	void FindTelemetryPlatform();
+	void UpdateBalanceBasin(float DeltaTime, double Radius);
 	void UpdateHeadingGates(float DeltaTime, float Roll, float Pitch, float Yaw);
 	void UpdatePrecisionSurgeon(float DeltaTime, float Roll, float Pitch, float Yaw);
 	void UpdateTiltRhythm(float DeltaTime, float Roll, float Pitch, float Yaw);

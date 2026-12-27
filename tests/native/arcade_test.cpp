@@ -1,5 +1,6 @@
 // Standalone test of the exact fixed-step code used by UE. No renderer or board.
 #include "Core/AliveInput.h"
+#include "Core/AliveObjectives.h"
 #include "Core/AliveRunner.h"
 #include <cassert>
 #include <cstdio>
@@ -42,7 +43,52 @@ static void CompareShieldResponse() {
         runners[0].x,runners[0].health,runners[1].health,runners[2].health);
 }
 
+static void CheckDialAndBasin() {
+    using namespace alive;
+    BasinScore score;
+    score.Step(2.,true);
+    score.Step(7.,false);
+    assert(score.seconds == 2. && !score.Complete());
+    score.Step(2.9,true);
+    assert(!score.Complete());
+    score.Step(.2,true);
+    assert(score.Complete() && score.Fraction() == 1.f);
+    for (float angle : {8.f, 10.f, 15.f, 19.5f, 22.f}) {
+        DefusalDial dial;
+        for (int j=0; j<125; ++j) assert(dial.Step(angle,.01f));
+        assert(dial.held > 1.2f);
+        const float earned = dial.held;
+        assert(!dial.Step(22.3f,.1f) && dial.held==earned);
+        assert(dial.Step(21.9f,.01f) && dial.held>earned);
+        assert(!dial.Step(7.5f,.1f) && !dial.Step(7.5f,.1f) && dial.held==0.f);
+        dial.Step(angle,.1f);
+        assert(!dial.Step(-14.f,.01f) && dial.held==0.f);
+    }
+    for (float start : {-179.f, -10.f, 0.f, 175.f}) {
+        for (bool fine : {false, true}) {
+            KeyboardDevice device;
+            device.Step({});
+            device.frame.imu_yaw = start;
+            device.positiveYawStop = std::remainder(start+DefusalDial::Center,360.f);
+            Controls turn;
+            turn.yaw = 1;
+            turn.fine = fine;
+            for (int i=0; i<230; ++i) device.Step(turn);
+            assert(DefusalDial::Contains(std::remainder(device.frame.imu_yaw - start,360.f)));
+            turn.yaw = -1;
+            for (int i=0; i<100; ++i) device.Step(turn);
+            assert(!DefusalDial::Contains(std::remainder(device.frame.imu_yaw - start,360.f)));
+            device.positiveYawStop.reset();
+            turn.yaw = 1;
+            for (int i=0; i<210; ++i) device.Step(turn);
+            assert(std::remainder(device.frame.imu_yaw - start,360.f) > DefusalDial::High);
+        }
+    }
+    std::puts("PASS: cumulative basin time, dial edges, jitter, overshoot and yaw wrap");
+}
+
 int main() {
+    CheckDialAndBasin();
     CompareShieldResponse();
     using namespace alive;
     FrameOrder order;

@@ -2,6 +2,8 @@
 
 #include "AlivePlayerController.h"
 #include "FinalDemoActor.h"
+#include "ImuVisualizerActor.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "TiltPlatformActorBase.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -199,6 +201,8 @@ void UAliveGameHubWidget::ResetGameState()
 	bGameFinished = false;
 	TelemetryPlatform.Reset();
 	Runner = {};
+	Basin = {};
+	Dial = {};
 	StepRemainder = 0.;
 	ToolPhase = BombElapsed = 0.f;
 	bNeedYaw = true;
@@ -238,7 +242,7 @@ void UAliveGameHubWidget::EnterGame(EAliveDraftGame NewGame)
 		BuildGameScreen(TEXT("TILT RHYTHM"), TEXT("Tilt toward each lit arrow. Aim for eight hits."));
 		break;
 	case EAliveDraftGame::BombDefusal:
-		BuildGameScreen(TEXT("BOMB DEFUSAL"), TEXT("Complete all four locks before the clock runs out."));
+		BuildGameScreen(TEXT("BOMB DEFUSAL"), TEXT("Complete four locks before time runs out. Keep the needle in the lit zone."));
 		break;
 	default:
 		return;
@@ -276,7 +280,7 @@ void UAliveGameHubWidget::StartBalanceBasin()
 	ActiveGame = EAliveDraftGame::BalanceBasin;
 	FindTelemetryPlatform();
 	BuildGameScreen(TEXT("BALANCE BASIN"), FString::Printf(
-		TEXT("Tilt toward the mint circle. Level out and stay inside for five seconds. Radius %.0f cm."), ATiltPlatformActorBase::GoalRadiusCm));
+		TEXT("Collect five seconds inside the mint circle. Each visit counts. Radius %.0f cm."), ATiltPlatformActorBase::GoalRadiusCm));
 	if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
 	{
 		Controller->StartBalanceGame();
@@ -308,6 +312,11 @@ FReply UAliveGameHubWidget::NativeOnKeyDown(const FGeometry& MyGeometry, const F
 	if (ActiveGame == EAliveDraftGame::Menu && !Cards.IsEmpty())
 	{
 		const FKey Key = InKeyEvent.GetKey();
+		if (Key == EKeys::Escape && !InKeyEvent.IsRepeat() && GetWorld() && GetWorld()->WorldType == EWorldType::Game)
+		{
+			UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
+			return FReply::Handled();
+		}
 		const int32 Direction = (Key == EKeys::Up || Key == EKeys::W) ? -1
 			: (Key == EKeys::Down || Key == EKeys::S) ? 1 : 0;
 		if (Direction)
@@ -394,7 +403,12 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		TelemetryText->SetText(FText::FromString(TEXT("INPUT PAUSED   /   No fresh frame")));
 		if (ActiveGame != EAliveDraftGame::TiltRhythm) StageTimeSeconds = 0.f;
 		bOnTarget = false;
-		if (ActiveGame == EAliveDraftGame::BalanceBasin) ProgressBar->SetPercent(0.f);
+		if (ActiveGame == EAliveDraftGame::BombDefusal)
+		{
+			Dial = {};
+			Progress = StageIndex / 4.f;
+			ProgressBar->SetPercent(Progress);
+		}
 		if (StateText)
 		{
 			StateText->SetText(FText::FromString(bKeyboardSource ? TEXT("Release all simulator keys to resume.") : TEXT("Check the sensor and connection.")));
@@ -452,14 +466,7 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 			// Measure in the tilted plane, using centimetres rather than scaled mesh units.
 			const FVector Local = TelemetryPlatform->VisualMesh->GetComponentTransform()
 				.InverseTransformPositionNoScale(Ball->GetActorLocation());
-			const double Radius = Local.Size2D();
-			const bool bInside = Radius <= ATiltPlatformActorBase::GoalRadiusCm;
-			bOnTarget = bInside;
-			StageTimeSeconds = bInside ? StageTimeSeconds + InDeltaTime : 0.f;
-			ProgressBar->SetPercent(FMath::Min(StageTimeSeconds / 5.f, 1.f));
-			ObjectiveText->SetText(FText::FromString(FString::Printf(TEXT("CENTER   %.1f / 5 s"), StageTimeSeconds)));
-			StateText->SetText(FText::FromString(FString::Printf(TEXT("%s   /   %.0f cm"), bInside ? TEXT("INSIDE") : TEXT("OUTSIDE"), Radius)));
-			if (StageTimeSeconds >= 5.f) FinishGame(TEXT("Basin balanced."));
+			UpdateBalanceBasin(InDeltaTime, Local.Size2D());
 		}
 		break;
 	case EAliveDraftGame::HeadingGates:
@@ -478,6 +485,20 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		break;
 	}
 
+}
+
+void UAliveGameHubWidget::UpdateBalanceBasin(float DeltaTime, double Radius)
+{
+	bOnTarget = Radius <= ATiltPlatformActorBase::GoalRadiusCm;
+	Basin.Step(DeltaTime, bOnTarget);
+	Progress = Basin.Fraction();
+	ProgressBar->SetPercent(Progress);
+	const double Shown = FMath::FloorToDouble(Basin.seconds * 10.) / 10.;
+	ObjectiveText->SetText(FText::FromString(FString::Printf(
+		TEXT("COLLECTED   %.1f / %.0f s"), Shown, alive::BasinScore::GoalSeconds)));
+	const TCHAR* Status = bOnTarget ? TEXT("ADDING TIME") : Basin.seconds > 0. ? TEXT("TIME SAVED") : TEXT("OUTSIDE");
+	StateText->SetText(FText::FromString(FString::Printf(TEXT("%s    %.0f cm"), Status, Radius)));
+	if (Basin.Complete()) FinishGame(TEXT("Five seconds collected."));
 }
 
 void UAliveGameHubWidget::UpdateHeadingGates(float DeltaTime, float Roll, float Pitch, float Yaw)
@@ -620,7 +641,6 @@ void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float P
 
 	const float RelativeYaw = FMath::UnwindDegrees(Yaw - YawBaseline);
 	const float HoldScale = 1.f + 0.5f * CurrentStress;
-	const float DialTolerance = 5.f - 2.f * CurrentStress;
 	const float LevelTolerance = 4.f - 1.5f * CurrentStress;
 	bool bConditionMet = false;
 	float RequiredHold = 0.3f * HoldScale;
@@ -628,9 +648,13 @@ void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float P
 	switch (StageIndex)
 	{
 	case 0:
-		Objective = TEXT("STEP 1: ALIGN DETONATOR DIAL TO +15 YAW");
-		bConditionMet = FMath::Abs(RelativeYaw - 15.f) <= DialTolerance;
-		RequiredHold = 1.f * HoldScale;
+		if (auto* Sim = Cast<AImuVisualizerActor>(TelemetryPlatform.Get()))
+		{
+			Sim->SetKeyboardYawStop(FMath::UnwindDegrees(YawBaseline + alive::DefusalDial::Center));
+		}
+		Objective = FString::Printf(TEXT("YAW   +%.0f to +%.0f deg"), alive::DefusalDial::Low, alive::DefusalDial::High);
+		bConditionMet = Dial.Step(RelativeYaw, DeltaTime);
+		RequiredHold = .8f * HoldScale;
 		break;
 	case 1:
 		Objective = TEXT("STEP 2: HOLD DEVICE LEVEL");
@@ -648,10 +672,8 @@ void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float P
 	}
 
 	bOnTarget = bConditionMet;
-	StageTimeSeconds = bConditionMet
-		? StageTimeSeconds + DeltaTime
-		: 0.f;
-	if (StageTimeSeconds >= RequiredHold)
+	StageTimeSeconds = StageIndex == 0 ? Dial.held : (bConditionMet ? StageTimeSeconds + DeltaTime : 0.f);
+	if (bConditionMet && StageTimeSeconds >= RequiredHold)
 	{
 		StageIndex++;
 		StageTimeSeconds = 0.f;
@@ -665,7 +687,8 @@ void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float P
 	Progress = FMath::Clamp((StageIndex + StageTimeSeconds / RequiredHold) / 4.f, 0.f, 1.f);
 	ProgressBar->SetPercent(Progress);
 	ObjectiveText->SetText(FText::FromString(Objective));
-	StateText->SetText(FText::FromString(FString::Printf(
-		TEXT("Stage %d/4     Hold %.1f / %.1f s"),
-		StageIndex + 1, StageTimeSeconds, RequiredHold)));
+	const FString Feedback = StageIndex == 0
+		? FString::Printf(TEXT("Relative yaw  %+.1f deg\nHold  %.1f / %.1f s"), RelativeYaw, StageTimeSeconds, RequiredHold)
+		: FString::Printf(TEXT("Stage %d/4     Hold %.1f / %.1f s"), StageIndex+1, StageTimeSeconds, RequiredHold);
+	StateText->SetText(FText::FromString(Feedback));
 }

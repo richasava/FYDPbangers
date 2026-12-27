@@ -1,6 +1,7 @@
 #include "AliveGameHubWidget.h"
 
 #include "AliveArcadeMenu.h"
+#include "Misc/App.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
@@ -155,6 +156,7 @@ struct PixelCanvas
 		Rect(82,68,10,10,Mint);
 		Type(104,66,keyboard ? TEXT("KEYBOARD SIM") : TEXT("EXTERNAL INPUT"),2,Ice);
 		Type(1094,66,TEXT("06 GAMES"),2,Ice);
+		if (FApp::IsGame()) Type(1094,93,TEXT("ESC QUIT"),2,Violet);
 	}
 
 	void Selector(int index, float t) const
@@ -464,10 +466,33 @@ struct PixelCanvas
 		Disc(105,104,29,Plum);
 		Disc(105,104,26,Ink);
 		for (int j=0;j<16;++j) Rect(104+23*FMath::Sin(j*PI/8),103-23*FMath::Cos(j*PI/8),2,2,Violet);
-		const float a=FMath::DegreesToRadians(FMath::Clamp(yaw,-80.f,80.f)*2.f);
-		Line(105,104,105+int(21*FMath::Sin(a)),104-int(21*FMath::Cos(a)),4,White);
-		Disc(105,104,5,Gold);
-		Star(119,80,1.2f,stage>0?Mint:Gold);
+		// Enlarge the first few degrees of rotation. The arc and the pointer
+		// use the same projection, including when relative yaw crosses zero.
+		const auto DialAngle = [](float degrees)
+		{
+			return FMath::DegreesToRadians(FMath::Clamp(degrees,-48.f,48.f)*3.5f);
+		};
+		const bool aligned = stage > 0 || alive::DefusalDial::Contains(yaw);
+		const Color arc = aligned ? Mint : Gold;
+		for (int j=0; j<=40; ++j)
+		{
+			const float angle = DialAngle(FMath::Lerp(alive::DefusalDial::Low,alive::DefusalDial::High,j/40.f));
+			const float dx = FMath::Sin(angle), dy = -FMath::Cos(angle);
+			Line(105+FMath::RoundToInt(22*dx),104+FMath::RoundToInt(22*dy),
+				105+FMath::RoundToInt(29*dx),104+FMath::RoundToInt(29*dy),2,arc);
+		}
+		const float a = DialAngle(stage>0 ? alive::DefusalDial::Center : yaw);
+		const int px = 105+FMath::RoundToInt(24*FMath::Sin(a));
+		const int py = 104-FMath::RoundToInt(24*FMath::Cos(a));
+		Line(105,104,px,py,5,Night);
+		Line(105,104,px,py,3,White);
+		Disc(105,104,5,arc);
+		Disc(px,py,2,White);
+		if (!aligned)
+		{
+			const int sign = alive::DefusalDial::TurnRight(yaw) ? 1 : -1;
+			for(int j : {-1,1}) Line(105-sign*3,119+j*4,105+sign*3,119,2,Gold);
+		}
 		Plaque(146,72,100,59,Plum,Night);
 		for(int j=0;j<3;++j)
 		{
@@ -614,14 +639,20 @@ int32 UAliveGameHubWidget::NativePaint(const FPaintArgs& Args, const FGeometry& 
 		const TCHAR* Cue = TEXT("");
 		switch (ActiveGame)
 		{
-		case EAliveDraftGame::BalanceBasin: Cue = bOnTarget?TEXT("HOLD STEADY"):TEXT("ROLL INTO THE MINT CIRCLE"); break;
+		case EAliveDraftGame::BalanceBasin:
+			Cue = bOnTarget ? TEXT("ADDING TIME") : Progress > 0.f ? TEXT("TIME SAVED    ROLL BACK IN") : TEXT("ROLL INTO THE MINT CIRCLE");
+			break;
 		case EAliveDraftGame::PrecisionSurgeon: Cue = bOnTarget?TEXT("ON TARGET"):TEXT("TOUCH THE AMBER TARGET"); break;
 		case EAliveDraftGame::HeadingGates: Cue = bOnTarget?TEXT("HOLD YOUR HEADING"):TEXT("TURN TOWARD THE GOLD ARC"); break;
 		case EAliveDraftGame::TiltRhythm: Cue = TEXT("FOLLOW THE LIT ARROW"); break;
 		case EAliveDraftGame::BombDefusal:
 			{
-				static const TCHAR* Steps[] = {TEXT("TURN TO 15 DEGREES"),TEXT("HOLD LEVEL"),TEXT("TILT LEFT"),TEXT("TILT FORWARD")};
-				Cue = Steps[FMath::Clamp(StageIndex,0,3)];
+				static const TCHAR* Steps[] = {TEXT("HOLD LEVEL"),TEXT("TILT LEFT"),TEXT("TILT FORWARD")};
+				if (StageIndex > 0) Cue = Steps[FMath::Min(StageIndex-1,2)];
+				else if (bOnTarget) Cue = TEXT("IN RANGE    HOLD STEADY");
+				else if (alive::DefusalDial::TurnRight(CurrentYaw))
+					Cue = bKeyboardSource ? TEXT("HOLD E TO TURN RIGHT") : TEXT("TURN RIGHT INTO THE GOLD ARC");
+				else Cue = bKeyboardSource ? TEXT("TAP Q TO TURN LEFT") : TEXT("TURN LEFT INTO THE GOLD ARC");
 				break;
 			}
 		case EAliveDraftGame::Mosslight: Cue = TEXT("PITCH UP TO JUMP"); break;
@@ -629,11 +660,11 @@ int32 UAliveGameHubWidget::NativePaint(const FPaintArgs& Args, const FGeometry& 
 		}
 		if (!bSignal) Cue = TEXT("WAITING FOR INPUT");
 		if (bGameFinished) Cue = TEXT("M TO RETURN TO THE ARCADE");
-		if (World && bSignal && !bGameFinished)
+		if (World && !bGameFinished)
 		{
 			const bool Surgeon = ActiveGame == EAliveDraftGame::PrecisionSurgeon;
-			// Segments fill from bottom to top with uninterrupted hold or contact time.
-			const float Done = Surgeon ? Progress : FMath::Clamp(StageTimeSeconds/5.f,0.f,1.f);
+			// Both physical scenes display the same earned fraction as the sidebar.
+			const float Done = Progress;
 			if (Surgeon)
 			{
 				// Corner marks sit outside the operating field, leaving the blade visible.
@@ -650,7 +681,7 @@ int32 UAliveGameHubWidget::NativePaint(const FPaintArgs& Args, const FGeometry& 
 				for (int j=0;j<20;++j)
 				{
 					const int w = j%5==4?26:16;
-					Screen.Rect(x-w*.5f,502-j*15,w,7,j<Done*20?Mint:Plum*.66f);
+					Screen.Rect(x-w*.5f,502-j*15,w,7,j+1<=Done*20?Mint:Plum*.66f);
 				}
 				Screen.Star(x,193,2.6f,bOnTarget?Mint:Violet);
 			}

@@ -4,6 +4,7 @@
 #include "AliveEngagementFsm.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace alive {
 
@@ -40,6 +41,8 @@ struct KeyboardDevice {
     bool armed = false;
     bool biometrics = true;
     std::uint32_t tick = 0;
+    // Optional stop on a positive keyboard turn. Network poses bypass this device.
+    std::optional<float> positiveYawStop;
 
     void Center() {
         frame.imu_roll = frame.imu_pitch = frame.imu_yaw = 0;
@@ -68,7 +71,12 @@ struct KeyboardDevice {
             const float scale = std::max(1.f, std::hypot(r, p) / 25.f);
             frame.imu_roll = r / scale;
             frame.imu_pitch = p / scale;
-            frame.imu_yaw = std::remainder(frame.imu_yaw + keys.yaw * 0.6f * gain, 360.f);
+            float turn = keys.yaw * .6f * gain;
+            if (turn > 0.f && positiveYawStop) {
+                const float gap = std::remainder(*positiveYawStop - frame.imu_yaw, 360.f);
+                if (gap >= 0.f && gap <= turn) turn = gap;
+            }
+            frame.imu_yaw = std::remainder(frame.imu_yaw + turn, 360.f);
         }
         // Use known rest values during the short synthetic baseline.
         if (frame.seq % 4 == 0 || !frame.hr_bpm)

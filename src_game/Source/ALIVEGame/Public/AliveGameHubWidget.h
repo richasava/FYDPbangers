@@ -7,8 +7,8 @@
 
 class ATiltPlatformActorBase;
 class UButton;
+class UScaleBox;
 class UBorder;
-class UOverlaySlot;
 class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
@@ -66,6 +66,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ControlsHelp;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UScaleBox> MenuScale;
+
+	int32 Selection = 0;
+	int32 HoveredCard = INDEX_NONE;
+	bool bKeyboardSource = false;
 	alive::Runner Runner;
 	double StepRemainder = 0;
 	float PreviewTime = 0;
@@ -85,8 +91,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Panel;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UOverlaySlot> PanelSlot;
+	FString GameTitle;
+	FString InputSource;
+	float CurrentYaw = 0.f;
+	float HeadingTarget = 0.f;
+	float BeatFlash = 0.f;
+	bool bOnTarget = false;
+	bool bSignal = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> Content;

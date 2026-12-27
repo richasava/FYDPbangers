@@ -22,13 +22,14 @@ public:
 	void StartBalanceGame();
 
 	void StartNativeMiniGame(int32 GameId);
-	void UpdateDraftPreview(int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float ToolPhase);
+	void UpdateSurgeon(const FVector2D& Aim, const FVector2D& Target, float Radius, float Yaw);
 
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void ShowGameHub();
 
 private:
 	friend class FAliveArcadeTest;
+	FVector BladeTipLocal = FVector::ZeroVector;
 	void ToggleHelp();
 	void SetBalanceSceneActive(bool bActive);
 	void SetDraftPreview(int32 GameId);

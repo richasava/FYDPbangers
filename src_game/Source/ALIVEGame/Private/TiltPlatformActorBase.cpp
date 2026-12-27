@@ -88,8 +88,8 @@ void ATiltPlatformActorBase::BeginPlay()
 		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 	{
 		UMaterialInstanceDynamic* BasinMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		BasinMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.025f, 0.12f, 0.22f, 1.f));
-		BasinMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.025f, 0.12f, 0.22f, 1.f));
+		BasinMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.006f, 0.012f, 0.048f, 1.f));
+		BasinMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.006f, 0.012f, 0.048f, 1.f));
 		BasinMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.2f);
 		BasinMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.35f);
 		VisualMesh->SetMaterial(0, BasinMaterial);
@@ -101,8 +101,8 @@ void ATiltPlatformActorBase::BeginPlay()
 		GoalDisc->SetMaterial(0, GoalMaterial);
 
 		UMaterialInstanceDynamic* RimMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		RimMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.65f, 0.85f, 1.f));
-		RimMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.02f, 0.65f, 0.85f, 1.f));
+		RimMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.13f, 0.05f, 0.48f, 1.f));
+		RimMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.13f, 0.05f, 0.48f, 1.f));
 		RimMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.45f);
 		RimMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.25f);
 		for (UStaticMeshComponent* Wall : BoundaryWalls)

@@ -62,7 +62,7 @@ public:
 
 	// Distance from the basin center for the elevated third-person camera.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball")
-	float CameraHeight = 1580.f;
+	float CameraHeight = 1830.f;
 
 	// Safety net: if the ball ends up this far below its spawn height (e.g.
 	// it got past the boundary wall), it's teleported back to spawn with

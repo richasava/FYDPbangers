@@ -1,6 +1,6 @@
 #include "AliveGameHubWidget.h"
 
-#include "Components/Button.h"
+#include "AliveArcadeMenu.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
@@ -35,13 +35,166 @@ struct PixelCanvas
 			Brush, ESlateDrawEffect::None, c);
 	}
 
-	void Label(float x, float y, const FString& Text, int Size, Color c) const
+	// Five-bit rows, with adjacent pixels emitted as a single horizontal run.
+	void Type(float x, float y, const TCHAR* text, float pixel, Color tint, float tracking = 1.f,
+		Color bottom = Color::Transparent) const
 	{
-		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle(TEXT("BoldItalic"), Size);
-		FSlateDrawElement::MakeText(Out, Layer, Geo.ToPaintGeometry(FVector2f(600, 70),
-			FSlateLayoutTransform(FVector2f(X + x * Unit, Y + y * Unit))), Text, Font, ESlateDrawEffect::None, c);
+		static constexpr uint8 Rows[][7] = {
+			{14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {15,16,16,16,16,16,15},
+			{30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+			{15,16,16,23,17,17,15}, {17,17,17,31,17,17,17}, {31,4,4,4,4,4,31},
+			{7,2,2,2,2,18,12}, {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+			{17,27,21,21,17,17,17}, {17,25,25,21,19,19,17}, {14,17,17,17,17,17,14},
+			{30,17,17,30,16,16,16}, {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+			{15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {17,17,17,17,17,17,14},
+			{17,17,17,17,17,10,4}, {17,17,17,21,21,27,17}, {17,17,10,4,10,17,17},
+			{17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
+			{14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {30,1,1,14,16,16,31},
+			{30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+			{14,16,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14},
+			{14,17,17,15,1,1,14}
+		};
+		for (; *text; ++text, x += pixel * (5.f + tracking))
+		{
+			const int id = *text >= 'A' && *text <= 'Z' ? *text - 'A'
+				: *text >= '0' && *text <= '9' ? 26 + *text - '0' : -1;
+			if (id < 0) continue;
+			for (int j=0; j<7; ++j)
+			{
+				const uint8 Bits = Rows[id][j];
+				const Color Row = bottom.A == 0 ? tint : FMath::Lerp(tint, bottom, j/6.f);
+				for (int start=0; start<5;)
+				{
+					if (!(Bits & (16 >> start))) { ++start; continue; }
+					int end = start+1;
+					while (end<5 && (Bits & (16 >> end))) ++end;
+					Rect(x+start*pixel, y+j*pixel, (end-start)*pixel, pixel, Row);
+					start = end;
+				}
+			}
+		}
 	}
 
+	void Glow(float x, float y, float w, float h, Color hue, float strength) const
+	{
+		for (int i=8; i>0; --i)
+		{
+			const float spread = i*i*.54f;
+			hue.A = strength * (9-i) / 36.f;
+			Rect(x-spread,y-spread,w+2*spread,h+2*spread,hue);
+		}
+	}
+
+	void Star(float x, float y, float size, Color c) const
+	{
+		Rect(x-3*size,y-size*.5f,6*size,size,c);
+		Rect(x-size*.5f,y-3*size,size,6*size,c);
+		Rect(x-size,y-size,size*2,size*2,White);
+	}
+
+	void Sky(float t) const
+	{
+		for (int i=0; i<48; ++i)
+		{
+			const float f = i/48.f;
+			Rect(0,i*15,1280,15,FMath::Lerp(Color(.004f,.005f,.026f),Color(.07f,.045f,.21f),f));
+		}
+		// Bands of light and distant, slowly moving ridges frame the cards.
+		for (int i=0; i<160; ++i)
+		{
+			const int x = i*8;
+			const int h = 476+int(24*FMath::Sin(i*.14f+t*.35f)+58*FMath::Cos(i*.055f));
+			for (int j=0; j<7; ++j)
+				Rect(x,h+j*12,8,12,Color(.06f,.54f,.62f,.025f*j));
+			Rect(x,h+84,8,720-h-84,Color(.026f,.035f,.114f));
+			const int y = 636+int(18*FMath::Sin(i*.21f)+23*FMath::Cos(i*.09f));
+			Rect(x,y,8,720-y,Color(.009f,.017f,.057f));
+		}
+		for (int i=0; i<180; ++i)
+		{
+			const int x = (i*491+47)%1280, y = (i*i*17+43*i+19)%714;
+			if (y>642 && y<678) continue;
+			const float pulse = .58f+.37f*FMath::Sin(t*1.5f+i);
+			Color c = (i%3==0 ? Mint : Ice);
+			c.A = pulse;
+			if (i%13==0) Star(x,y,1.1f+pulse,c);
+			else Rect(x,y,2,2,c);
+		}
+		for (int i=0; i<16; ++i)
+		{
+			const int x = i<8 ? i*21-8 : 1288-(i-8)*21;
+			const int y = 452+(i*71)%211;
+			for (int j=0;j<28;++j)
+			{
+				const int w = 2+j+(j%7);
+				Rect(x-w,y+6*j,w*2,6,Night*.51f);
+			}
+			Rect(x-4,y+162,8,100,Night*.51f);
+		}
+	}
+
+	void Marquee(float t, bool keyboard) const
+	{
+		const float pulse = .5f + .5f*FMath::Sin(t*2.f);
+		Glow(470,49,340,82,Violet,.12f+.025f*pulse);
+		Type(475,59,TEXT("ALIVE"),10,Plum,2);
+		Type(475,54,TEXT("ALIVE"),10,Color(.09f,.36f,.72f),2);
+		Type(475,48,TEXT("ALIVE"),10,White,2,Mint);
+		Type(489,147,TEXT("MOTION ARCADE"),3,Ice,3);
+		for (int side : {-1,1})
+		{
+			const int x = 640+side*224;
+			Glow(x-8,75,16,16,Mint,.15f);
+			Star(x,84,5+pulse,Mint);
+			for (int j=0;j<3;++j)
+			{
+				const int length = 84-j*20;
+				Rect(x+(side<0?-length-30:30),73+j*10,length,4,j==0?Violet:Plum);
+			}
+		}
+		Rect(82,68,10,10,Mint);
+		Type(104,66,keyboard ? TEXT("KEYBOARD SIM") : TEXT("EXTERNAL INPUT"),2,Ice);
+		Type(1094,66,TEXT("06 GAMES"),2,Ice);
+	}
+
+	void Selector(int index, float t) const
+	{
+		using namespace AliveMenu;
+		const Color Accents[] = {Mint,Ice,Gold,Violet,Coral,Mint};
+		for (int i=0;i<UE_ARRAY_COUNT(Games);++i)
+		{
+			const bool active = i==index;
+			const float x=Left, y=CardY(i), w=CardWidth, h=CardHeight;
+			const Color accent=Accents[i];
+			if (active) Glow(x,y,w,h,accent,.22f);
+			const Color Edge = active ? accent : Color(.095f,.117f,.245f);
+			Rect(x+6,y,w-12,h,Edge);
+			Rect(x,y+6,w,h-12,Edge);
+			const Color Fill = active ? FMath::Lerp(Ink,accent,.17f) : Color(.014f,.023f,.075f);
+			Rect(x+8,y+3,w-16,h-6,Fill);
+			Rect(x+3,y+8,w-6,h-16,Fill);
+			Rect(x+58,y+13,2,h-26,Edge);
+			const FString Num = FString::Printf(TEXT("0%d"),i+1);
+			Type(x+18,y+22,*Num,2,accent);
+			Type(x+76,y+19,Games[i].Name,3,active ? White : Color(.60f,.71f,.91f));
+			if (active)
+			{
+				const int CursorX = int(x-32+3*FMath::Sin(t*4));
+				for (int j=-3;j<=3;++j) Rect(CursorX,y+27+j*4,(4-FMath::Abs(j))*4,4,accent);
+			}
+		}
+		const Color accent = Accents[index];
+		Glow(528,220,672,398,accent,.13f);
+		Rect(528,220,672,398,accent);
+		Rect(531,223,666,392,Night);
+		for(int x : {528,1182}) for(int y : {220,600})
+		{
+			Rect(x,y==220?y:y+13,18,5,White);
+			Rect(x==528?x:x+13,y,5,18,White);
+		}
+		Type(80,653,TEXT("ARROWS TO CHOOSE    ENTER TO PLAY"),2,Mint);
+		Type(536,653,Games[index].Hint,2,White,2);
+	}
 	void Disc(int x, int y, int radius, Color c, float ratio = 1.f) const
 	{
 		const int height = FMath::Max(1, FMath::RoundToInt(radius * ratio));
@@ -63,6 +216,7 @@ struct PixelCanvas
 		Rect(0,0,320,180,Night);
 		for (int j=0; j<16; ++j)
 			Rect(0,j*10,320,10, FMath::Lerp(Night, Color(.06f,.29f,.27f), j/15.f));
+		Glow(226,29,26,26,Ice,.17f);
 		Disc(239,42,23,Color(.13f,.24f,.38f));
 		Disc(239,42,18,Ice);
 		Disc(244,38,15,Color(.14f,.26f,.42f));
@@ -122,6 +276,7 @@ struct PixelCanvas
 				if (!(State.collected & bit))
 				{
 					const int y = 111+FMath::RoundToInt(2*FMath::Sin(t*4+h));
+					Glow(x-3,y-3,6,6,Violet,.24f);
 					Disc(x,y,4,Violet);
 					Spark(x,y,White);
 				}
@@ -158,6 +313,7 @@ struct PixelCanvas
 		Rect(px+1+dir,py-14,2,2,Mint);
 		Rect(px-6,py-10,12,2,Gold);
 		Rect(px-(dir>0?13:-5),py-11-stride,8,3,Gold);
+		Glow(px+8*dir-2,py-7,4,5,Gold,.16f);
 		Rect(px+8*dir-2,py-7,4,5,Gold);
 		Rect(px+8*dir-1,py-6,2,3,White);
 		Rect(8,8,113,23,Night);
@@ -165,6 +321,169 @@ struct PixelCanvas
 		for (int j=0;j<5;++j) Rect(14+j*21,13,18,6,State.health>j*20?Coral:Night);
 		Rect(14,22,102,3,Night);
 		Rect(14,22,102*State.shield,3,Mint);
+	}
+
+
+	void Line(int x, int y, int ex, int ey, int width, Color c) const
+	{
+		const int n = FMath::Max(1, FMath::Max(FMath::Abs(ex-x), FMath::Abs(ey-y)));
+		for (int i=0;i<=n;++i)
+			Rect(x+(ex-x)*i/n-width/2, y+(ey-y)*i/n-width/2, width,width,c);
+	}
+
+	void Plaque(int x,int y,int w,int h, Color edge, Color fill) const
+	{
+		Rect(x+3,y,w-6,h,edge);
+		Rect(x,y+3,w,h-6,edge);
+		Rect(x+4,y+1,w-8,h-2,fill);
+		Rect(x+1,y+4,w-2,h-8,fill);
+	}
+
+	void Center(int x, int y, const TCHAR* label, float size, Color c) const
+	{
+		Type(x-(FCString::Strlen(label)*6-1)*size*.5f,y,label,size,c);
+	}
+
+	void Gate(float yaw, float target, float tolerance, float held, int stage, float t) const
+	{
+		Forest(0,t);
+		Rect(0,0,320,180,Color(.02f,.018f,.11f,.45f));
+		// A magnified sweep makes a few degrees of wrist movement easy to see.
+		const auto Polar = [](float deg, float r)
+		{
+			const float a = FMath::DegreesToRadians(deg*2.4f);
+			return FIntPoint(160+FMath::RoundToInt(r*FMath::Sin(a)),89-FMath::RoundToInt(r*FMath::Cos(a)));
+		};
+		Glow(110,38,100,102,Ice,.20f);
+		Disc(160,93,71,Night);
+		Disc(160,89,71,Plum);
+		Disc(160,89,69,Ice);
+		Disc(160,89,67,Ink);
+		Disc(160,89,46,Color(.07f,.08f,.18f));
+		Disc(160,89,44,Night);
+		for (int i=-75;i<75;i+=2)
+		{
+			const FIntPoint p = Polar(i,61);
+			const FIntPoint q = Polar(i, i%10==-5?54:58);
+			Line(p.X,p.Y,q.X,q.Y,1,i%10==-5?White:Violet);
+		}
+		for (int i=-20;i<=20;++i)
+		{
+			const FIntPoint p = Polar(target+tolerance*i/20,65);
+			const FIntPoint q = Polar(target+tolerance*i/20,51);
+			Line(p.X,p.Y,q.X,q.Y,2,held>0 ? Mint:Gold);
+		}
+		const FIntPoint p = Polar(FMath::Clamp(yaw,-65.f,65.f),57);
+		const FIntPoint tail = Polar(FMath::Clamp(yaw,-65.f,65.f),-24);
+		Line(160,89,tail.X,tail.Y,5,Violet);
+		Line(160,89,p.X,p.Y,6,Coral);
+		Line(160,89,p.X,p.Y,2,White);
+		Star(p.X,p.Y,1.5f,White);
+		Disc(160,89,9,Plum);
+		Disc(160,89,6,Gold);
+		Disc(158,87,2,White);
+		for (int side : {-1,1})
+		{
+			const int x = 160+side*110;
+			const bool guide = held<=0 && side*FMath::UnwindDegrees(target-yaw)>0;
+			if(guide) Glow(x-12,77,24,22,Gold,.2f);
+			for (int j=0;j<2;++j)
+			{
+				const int tip = x+side*(j*14-2);
+				for(int k : {-1,1}) Line(tip-side*10,89+k*10,tip,89,4,guide?Gold:Plum);
+			}
+		}
+		Center(160,122,held>0?TEXT("HOLD"):TEXT("ALIGN"),1,held>0?Mint:White);
+		Rect(133,133,54,3,Plum);
+		Rect(133,133,54*held,3,Mint);
+		for(int j=0;j<5;++j) Rect(118+17*j,166,14,4,j<stage?Mint:j==stage?Gold:Plum);
+	}
+
+	void Beat(int pad, int stage, float remaining, float flash, bool hit, float t) const
+	{
+		Forest(0,t);
+		Rect(0,0,320,180,Color(.05f,.008f,.14f,.61f));
+		const Color hues[] = {Ice,Coral,Violet,Mint};
+		const int dirs[][2] = {{-1,0},{1,0},{0,-1},{0,1}};
+		for(int i=0;i<54;++i)
+		{
+			const int h = 3+int(13*FMath::Abs(FMath::Sin(t*4+i*.28f)*FMath::Cos(i*1.6f+t)));
+			Rect(27+i*5,84-h,3,h*2,Color(.12f,.09f,.37f));
+		}
+		for(int i=0;i<4;++i)
+		{
+			const int dx=dirs[i][0],dy=dirs[i][1];
+			const int x=160+dx*69, y=84+dy*52;
+			const bool on = i==pad;
+			const Color edge = on ? White:hues[i];
+			if (on)
+			{
+				Glow(x-22,y-22,44,44,hues[i],.64f);
+				const int radius=24+int(remaining*13);
+				for (int a:{-1,1}) for(int b:{-1,1})
+				{
+					Rect(x+a*radius-(a==1?6:0),y+b*radius,8,2,Gold);
+					Rect(x+a*radius,y+b*radius-(b==1?6:0),2,8,Gold);
+				}
+			}
+			Plaque(x-20,y-16,40,40,Plum,Night);
+			Plaque(x-20,y-20,40,40,edge,on?hues[i]:Ink);
+			const Color arrow=on?Night:hues[i];
+			Line(x-10*dx,y-10*dy,x+10*dx,y+10*dy,5,arrow);
+			for(int k:{-1,1}) Line(x+k*10*dy,y+k*10*dx,x+10*dx,y+10*dy,5,arrow);
+		}
+		Disc(160,84,21,Plum);
+		Disc(160,84,19,Night);
+		Center(160,80,flash>0?(hit?TEXT("HIT"):TEXT("MISS")):TEXT("BEAT"),1,flash>0?(hit?Mint:Coral):White);
+		for(int j=0;j<8;++j) Rect(88+18*j,163,15,3,j<stage?Violet:j==stage?White:Ink);
+		Rect(89,170,140,3,Ink);
+		Rect(89,170,140*remaining,3,hues[pad]);
+	}
+
+	void Locks(int stage,float seconds,float hold,float yaw,float t) const
+	{
+		Forest(0,t);
+		Rect(0,0,320,180,Color(.045f,.006f,.105f,.61f));
+		const Color hot = seconds < 8 ? Coral:Gold;
+		Glow(67,27,186,126,hot,.12f);
+		Plaque(52,22,216,143,Plum,Night);
+		Plaque(52,16,216,142,Violet,Ink);
+		for(int x : {60,259}) for(int y : {24,149})
+		{
+			Disc(x,y,3,Violet); Rect(x-2,y,5,1,Night);
+		}
+		Plaque(83,23,154,42,Plum,Night);
+		const int ticks = FMath::CeilToInt(FMath::Max(0.f,seconds)*10);
+		const FString whole = FString::Printf(TEXT("%02d"), ticks/10);
+		const FString tenth = FString::FromInt(ticks%10);
+		Type(121,30,*whole,4,hot);
+		Rect(170,54,4,4,hot);
+		Type(181,30,*tenth,4,hot);
+		for(int x : {98,221}) Disc(x,44,3,stage==4?Mint:FMath::Sin(t*7)>0?Coral:Plum);
+		Disc(105,104,32,Night);
+		Disc(105,104,29,Plum);
+		Disc(105,104,26,Ink);
+		for (int j=0;j<16;++j) Rect(104+23*FMath::Sin(j*PI/8),103-23*FMath::Cos(j*PI/8),2,2,Violet);
+		const float a=FMath::DegreesToRadians(FMath::Clamp(yaw,-80.f,80.f)*2.f);
+		Line(105,104,105+int(21*FMath::Sin(a)),104-int(21*FMath::Cos(a)),4,White);
+		Disc(105,104,5,Gold);
+		Star(119,80,1.2f,stage>0?Mint:Gold);
+		Plaque(146,72,100,59,Plum,Night);
+		for(int j=0;j<3;++j)
+		{
+			const int y=84+j*17;
+			const Color wire = j==0?Ice:j==1?Coral:Mint;
+			const bool cut = j==0 && stage>=3;
+			for (int i=0;i<75;++i)
+				if (!cut || FMath::Abs(i-37)>8)
+					Rect(159+i,y+int(3*FMath::Sin(i*.09f+j)),1,3,wire);
+			for (int x : {155,232}) Rect(x,y-4,5,10,Violet);
+		}
+		for (int j=0;j<4;++j)
+		{
+			Rect(78+j*42,141,37,6,Night);
+			Rect(78+j*42,141,37*(j<stage?1.f:j==stage?hold:0.f),6,Mint);
+		}
 	}
 
 	void Preview(int id,float t) const
@@ -179,7 +498,7 @@ struct PixelCanvas
 			Run(Demo,t);
 			return;
 		}
-		Forest(t*6,t);
+		Forest(FMath::Fmod(t*6.f,2048.f),t);
 		const float wave=FMath::Sin(t*2.f);
 		Disc(160,133,81,Night,.16f);
 		if (id==0)
@@ -241,35 +560,131 @@ int32 UAliveGameHubWidget::NativePaint(const FPaintArgs& Args, const FGeometry& 
 {
 	const FVector2f Size = Geo.GetLocalSize();
 	const bool Menu = ActiveGame == EAliveDraftGame::Menu;
-	if (Menu || ActiveGame == EAliveDraftGame::Mosslight)
+	const float Fit = FMath::Min(Size.X / AliveMenu::Width, Size.Y / AliveMenu::Height);
+	const PixelCanvas Screen{Geo, Out, Layer+1, (Size.X-AliveMenu::Width*Fit)*.5f,
+		(Size.Y-AliveMenu::Height*Fit)*.5f, Fit};
+	Out.PushClip(FSlateClippingZone(Geo.ToPaintGeometry(FVector2f(AliveMenu::Width*Fit, AliveMenu::Height*Fit),
+		FSlateLayoutTransform(FVector2f(Screen.X, Screen.Y)))));
+	const bool World = ActiveGame == EAliveDraftGame::BalanceBasin || ActiveGame == EAliveDraftGame::PrecisionSurgeon;
+	if (Menu)
 	{
-		const float Left = Menu ? 568.f : 18.f;
-		const float Right = Menu ? 36.f : 394.f;
-		const float Scale = FMath::Max(.1f,FMath::Min((Size.X-Left-Right)/320.f, (Size.Y-150.f)/180.f));
-		const PixelCanvas Art{Geo,Out,Layer+1,Left+(Size.X-Left-Right-320*Scale)*.5f,Size.Y*.5f-90*Scale,Scale};
-		Art.Rect(-2,-2,324,184,Plum);
-		Out.PushClip(FSlateClippingZone(Geo.ToPaintGeometry(FVector2f(320*Scale,180*Scale),
-			FSlateLayoutTransform(FVector2f(Art.X, Art.Y)))));
-		if (Menu)
+		Screen.Sky(PreviewTime);
+		Screen.Marquee(PreviewTime, bKeyboardSource);
+		Screen.Selector(Selection, PreviewTime);
+	}
+	else
+	{
+		const Color accent = !bSignal?Coral:bOnTarget?Mint:Ice;
+		// Keep the physical play area clear. The pixel frame surrounds both scene types.
+		if (World)
 		{
-			int Id=0;
-			for (int i=0;i<Cards.Num();++i)
+			Screen.Rect(0,0,947,720,Color(.008f,.012f,.075f,.18f));
+			for (int i=0;i<115;++i)
 			{
-				if (Cards[i]->IsHovered()) { Id=i; break; }
-				if (Cards[i]->HasKeyboardFocus()) Id=i;
+				const int x = (i*419+77)%928, y = (i*i*17+13*i+19)%720;
+				if ((x>155 && x<800 && y>62 && y<658) || (y<80 && x<645) || y>648) continue;
+				if (i%7==0) Screen.Star(x,y,1.7f,Ice);
+				else Screen.Rect(x,y,2,2,Violet);
 			}
-			static const TCHAR* Titles[]={TEXT("Balance Basin"),TEXT("Heading Gates"),TEXT("Precision Surgeon"),
-				TEXT("Tilt Rhythm"),TEXT("Bomb Defusal"),TEXT("Mosslight")};
-			Art.Preview(Id,PreviewTime);
-			Out.PopClip();
-			Art.Label(0,-52/Scale,FString::Printf(TEXT("0%d    /    %s"),Id+1,Titles[Id]),24,White);
-			Art.Label(0,180+16/Scale,TEXT("LIVE PREVIEW     +     SELECT TO PLAY"),13,Mint);
 		}
 		else
 		{
-			Art.Run(Runner,GameTimeSeconds);
-			Out.PopClip();
+			for(int j=0;j<46;++j)
+				Screen.Rect(0,j*16,948,16,Color(.01f,.014f,.046f+.058f*FMath::Sin(j*.07f)));
+			for(int i=0;i<115;++i) Screen.Rect(i*413%946,75+(i*i*9+i*7)%573,2,2,Violet);
+			Screen.Glow(33,108,880,495,Violet,.19f);
+			Screen.Plaque(26,101,894,509,Violet,Night);
 		}
+		Screen.Type(43,43,TEXT("ALIVE"),4,White,2,Mint);
+		Screen.Star(197,57,2,Gold);
+		Screen.Type(226,47,*GameTitle,3,Ice);
+		if (bKeyboardSource)
+			Screen.Type(745,49,bHelp?TEXT("K  HIDE KEYS"):TEXT("K  KEY GUIDE"),2,Violet,2);
+		Screen.Rect(951,32,301,4,accent);
+		Screen.Rect(951,684,301,4,Plum);
+		Screen.Rect(951,36,2,648,Plum);
+		Screen.Rect(1250,36,2,648,Plum);
+		Screen.Star(983,69,2.5f,accent);
+		Screen.Type(1008,60,bSignal?TEXT("MISSION"):TEXT("PAUSED"),3,accent);
+		Screen.Rect(974,93,252,2,Plum);
+		Screen.Type(975,642,*InputSource,2,Ice,2);
+		// Show liveness only. Signal strength is not in the telemetry schema.
+		Screen.Rect(1217,644,10,10,bSignal?Mint:Coral);
+
+		const TCHAR* Cue = TEXT("");
+		switch (ActiveGame)
+		{
+		case EAliveDraftGame::BalanceBasin: Cue = bOnTarget?TEXT("HOLD STEADY"):TEXT("ROLL INTO THE MINT CIRCLE"); break;
+		case EAliveDraftGame::PrecisionSurgeon: Cue = bOnTarget?TEXT("ON TARGET"):TEXT("TOUCH THE AMBER TARGET"); break;
+		case EAliveDraftGame::HeadingGates: Cue = bOnTarget?TEXT("HOLD YOUR HEADING"):TEXT("TURN TOWARD THE GOLD ARC"); break;
+		case EAliveDraftGame::TiltRhythm: Cue = TEXT("FOLLOW THE LIT ARROW"); break;
+		case EAliveDraftGame::BombDefusal:
+			{
+				static const TCHAR* Steps[] = {TEXT("TURN TO 15 DEGREES"),TEXT("HOLD LEVEL"),TEXT("TILT LEFT"),TEXT("TILT FORWARD")};
+				Cue = Steps[FMath::Clamp(StageIndex,0,3)];
+				break;
+			}
+		case EAliveDraftGame::Mosslight: Cue = TEXT("PITCH UP TO JUMP"); break;
+		default: break;
+		}
+		if (!bSignal) Cue = TEXT("WAITING FOR INPUT");
+		if (bGameFinished) Cue = TEXT("M TO RETURN TO THE ARCADE");
+		if (World && bSignal && !bGameFinished)
+		{
+			const bool Surgeon = ActiveGame == EAliveDraftGame::PrecisionSurgeon;
+			// Segments fill from bottom to top with uninterrupted hold or contact time.
+			const float Done = Surgeon ? Progress : FMath::Clamp(StageTimeSeconds/5.f,0.f,1.f);
+			if (Surgeon)
+			{
+				// Corner marks sit outside the operating field, leaving the blade visible.
+				for (int side : {-1,1}) for (int end : {-1,1})
+				{
+					const int x=480+side*273, y=378+end*243;
+					Screen.Rect(side<0?x:x-30,y,32,3,accent);
+					Screen.Rect(x,end<0?y:y-29,3,32,accent);
+				}
+			}
+			for (int side : {-1,1})
+			{
+				const int x=474+side*389;
+				for (int j=0;j<20;++j)
+				{
+					const int w = j%5==4?26:16;
+					Screen.Rect(x-w*.5f,502-j*15,w,7,j<Done*20?Mint:Plum*.66f);
+				}
+				Screen.Star(x,193,2.6f,bOnTarget?Mint:Violet);
+			}
+		}
+		Screen.Center(470,662,Cue,3,accent);
 	}
-	return Super::NativePaint(Args,Geo,Cull,Out,Layer+2,Style,Enabled);
+
+	if (!World)
+	{
+		const float Scale = (Menu?2.f:2.75f)*Fit;
+		const PixelCanvas Art{Geo,Out,Layer+2, Screen.X+(Menu?544.f:33.f)*Fit,Screen.Y+(Menu?239.f:108.f)*Fit,Scale};
+		Out.PushClip(FSlateClippingZone(Geo.ToPaintGeometry(FVector2f(320*Scale,180*Scale),
+			FSlateLayoutTransform(FVector2f(Art.X, Art.Y)))));
+		switch(ActiveGame)
+		{
+		case EAliveDraftGame::Menu: Art.Preview(Selection, PreviewTime); break;
+		case EAliveDraftGame::HeadingGates: Art.Gate(CurrentYaw,HeadingTarget,6.f-2.f*CurrentStress,StageTimeSeconds,StageIndex,GameTimeSeconds); break;
+		case EAliveDraftGame::TiltRhythm: Art.Beat(HighlightPad,StageIndex,1.f-StageTimeSeconds/(3.f-CurrentStress),BeatFlash,bOnTarget,GameTimeSeconds); break;
+		case EAliveDraftGame::BombDefusal: Art.Locks(StageIndex,30.f-BombElapsed,FMath::Frac(Progress*4.f),CurrentYaw,GameTimeSeconds); break;
+		case EAliveDraftGame::Mosslight: Art.Run(Runner,GameTimeSeconds); break;
+		default: break;
+		}
+		Out.PopClip();
+	}
+	if (bGameFinished && !Menu)
+	{
+		const PixelCanvas Banner{Geo, Out, Layer+3, Screen.X,Screen.Y,Fit};
+		const bool Lost = (ActiveGame==EAliveDraftGame::BombDefusal && StageIndex<4) ||
+			(ActiveGame==EAliveDraftGame::Mosslight && Runner.health<=0);
+		const Color Result = Lost ? Coral : Mint;
+		Banner.Glow(215,309,510,94,Result,.32f);
+		Banner.Plaque(215,309,510,94,Result,Night);
+		Banner.Center(470,339,Lost?TEXT("TRY AGAIN"):TEXT("ROUND COMPLETE"),5,Result);
+	}
+	Out.PopClip();
+	return Super::NativePaint(Args,Geo,Cull,Out,Layer+4,Style,Enabled);
 }

@@ -41,7 +41,7 @@ ABallPlayerPawn::ABallPlayerPawn()
 	SpringArm->SetRelativeRotation(FRotator(-52.f, -25.f, 0.f));
 	SpringArm->SetUsingAbsoluteLocation(true);
 	SpringArm->TargetArmLength = CameraHeight;
-	SpringArm->SocketOffset.Y = 185.f;
+	SpringArm->SocketOffset.Y = 268.f;
 	SpringArm->bDoCollisionTest = false;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
@@ -78,7 +78,7 @@ void ABallPlayerPawn::BeginPlay()
 		for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 		{
 			Platform = *It;
-			SpringArm->SetWorldLocation(It->GetActorLocation() + FVector(0.f, 0.f, 100.f));
+			SpringArm->SetWorldLocation(It->GetActorLocation() + FVector(0.f, 0.f, 28.f));
 			break;
 		}
 	}
@@ -92,7 +92,9 @@ void ABallPlayerPawn::ResetBall()
 	if (Platform.IsValid())
 	{
 		const float BallRadius = BallMesh->Bounds.SphereRadius;
-		SpawnLocation = Platform->GetSafeBallSpawnLocation(BallRadius);
+		// Begin outside the goal so a stationary device cannot win by itself.
+		SpawnLocation = Platform->GetSafeBallSpawnLocation(BallRadius)
+			+ FVector::RightVector * (ATiltPlatformActorBase::GoalRadiusCm + 55.f);
 	}
 
 	BallMesh->SetWorldLocation(SpawnLocation, false, nullptr, ETeleportType::TeleportPhysics);

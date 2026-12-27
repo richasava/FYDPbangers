@@ -123,39 +123,38 @@ void AAlivePlayerController::SetBalanceSceneActive(bool bActive)
 	}
 }
 
-void AAlivePlayerController::UpdateDraftPreview(
-	int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float ToolPhase)
+void AAlivePlayerController::UpdateSurgeon(const FVector2D& Aim, const FVector2D& Target, float Radius, float Yaw)
 {
-	if (GameId == 1 && ActivePreviewActors.Num() > 2)
+	if (ActivePreviewActors.Num() != 6) return;
+	const AStaticMeshActor* Tray = ActivePreviewActors[1];
+	AStaticMeshActor* Ball = ActivePreviewActors[4];
+	AStaticMeshActor* Tool = ActivePreviewActors[5];
+
+	// Project the game rules onto the tray. The target shrinks with the scoring radius.
+	constexpr double CmPerDegree = 6.;
+	const double R = Radius * CmPerDegree;
+	const FVector Up = Tray->GetActorUpVector();
+	const FVector Plane = Tray->GetActorLocation() + Up * (Tray->GetStaticMeshComponent()->Bounds.BoxExtent.Z + R);
+	const auto Project = [Tray, Plane](const FVector2D& Angles)
 	{
-		// Compass needle follows relative yaw input.
-		ActivePreviewActors[2]->SetActorRotation(FRotator(0.f, Yaw, 0.f));
-	}
-	else if (GameId == 2 && ActivePreviewActors.Num() > 5)
+		return Plane + (Tray->GetActorRightVector()*Angles.X + Tray->GetActorForwardVector()*Angles.Y) * CmPerDegree;
+	};
+	Ball->SetActorScale3D(FVector(R / 50.));
+	Ball->SetActorLocation(Project(Target));
+
+	// At a hit, put the blade on the upper hemisphere. Pivot around the actual
+	// imported vertex so pitching the handle never changes the point of contact.
+	const double Height = FMath::Sqrt(FMath::Max(0., Radius*double(Radius) - (Aim-Target).SizeSquared()));
+	const FVector Tip = Project(Aim) + Up * (Height * CmPerDegree);
+	const FRotator Pose(40. + Aim.Y, Tray->GetActorRotation().Yaw + 62. + FMath::Clamp(Yaw, -20.f, 20.f), Aim.X);
+	const FVector TipOffset = Pose.RotateVector(BladeTipLocal * Tool->GetActorScale3D());
+	Tool->SetActorLocationAndRotation(Tip - TipOffset, Pose);
+	if (UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Ball->GetStaticMeshComponent()->GetMaterial(0)))
 	{
-		const FVector Origin = ActivePreviewActors[0]->GetActorLocation();
-		const FVector Across = ActivePreviewActors[0]->GetActorRightVector();
-		const FVector Along = ActivePreviewActors[0]->GetActorForwardVector();
-		const FVector Target = Origin + Across * (50.f * FMath::Sin(ToolPhase))
-			+ Along * (40.f * FMath::Cos(ToolPhase * 0.77f)) + FVector::UpVector * 77.f;
-		ActivePreviewActors[4]->SetActorLocation(Target);
-		const FVector Tool = Origin + Across * (10.f * FMath::Clamp(Roll, -10.f, 10.f))
-			+ Along * (10.f * FMath::Clamp(Pitch, -10.f, 10.f)) + FVector::UpVector * 145.f;
-		ActivePreviewActors.Last()->SetActorLocationAndRotation(Tool, FRotator(Pitch, Yaw, Roll + 70.f));
-	}
-	else if (GameId == 3 && ActivePreviewActors.Num() >= 5)
-	{
-		const int32 Highlight = 1 + Stage;
-		for (int32 Index = 1; Index < 5; ++Index)
-		{
-			ActivePreviewActors[Index]->GetStaticMeshComponent()->SetWorldScale3D(
-				FVector(Index == Highlight ? 1.2f : 0.95f, Index == Highlight ? 1.2f : 0.95f, 0.18f));
-		}
-	}
-	else if (GameId == 4 && ActivePreviewActors.Num() >= 6)
-	{
-		ActivePreviewActors[2]->SetActorRotation(FRotator(0.f, Yaw, 0.f));
-		ActivePreviewActors[3]->SetActorHiddenInGame(Stage >= 3);
+		const FLinearColor Tint = (Aim-Target).SizeSquared() <= Radius*double(Radius)
+			? FLinearColor(.03f,.86f,.38f) : FLinearColor(.95f,.25f,.055f);
+		Material->SetVectorParameterValue(TEXT("Color"), Tint);
+		Material->SetVectorParameterValue(TEXT("BaseColor"), Tint);
 	}
 }
 
@@ -169,7 +168,7 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 		}
 	}
 	ActivePreviewActors.Reset();
-	if (GameId <= 0 || GameId > 4 || !GetWorld())
+	if (GameId != 2 || !GetWorld())
 	{
 		return;
 	}
@@ -177,77 +176,41 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 	FVector ViewLocation;
 	FRotator ViewRotation;
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
-	const FVector Forward = ViewRotation.Vector().GetSafeNormal2D();
 	const FVector Right = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Y);
 	const FVector Up = FVector::UpVector;
-	const FVector Anchor = ViewLocation + ViewRotation.Vector() * 920.f - Right * 125.f;
+	const FVector Anchor = ViewLocation + ViewRotation.Vector() * 785.f - Right * 106.f;
 
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-	UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	SpawnPreviewMesh(Cube, Anchor - Up * 36.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
 		FVector(3.9f, 3.2f, 0.12f), FLinearColor(0.025f, 0.06f, 0.1f, 1.f));
 
-	switch (GameId)
+	SpawnPreviewMesh(Cube, Anchor + Up * 10.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+		FVector(3.6f, 3.1f, 0.18f), FLinearColor(0.008f, 0.025f, 0.08f, 1.f));
+	SpawnPreviewMesh(Cube, Anchor - Right * 130.f + Up * 22.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+		FVector(2.f, 0.08f, 0.08f), FLinearColor(0.035f, 0.48f, 0.54f, 1.f));
+	SpawnPreviewMesh(Cube, Anchor + Right * 130.f + Up * 22.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+		FVector(2.f, 0.08f, 0.08f), FLinearColor(0.035f, 0.48f, 0.54f, 1.f));
+	SpawnPreviewMesh(Sphere, Anchor + Up * 55.f, FRotator::ZeroRotator,
+		FVector(0.35f), FLinearColor(0.1f, 0.95f, 0.55f, 1.f));
+	if (UStaticMesh* Scalpel = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/Game/ALIVE/Props/Scalpel/SM_Scalpel.SM_Scalpel")))
 	{
-	case 1: // Heading Gates: compass and a lit target gate.
-		SpawnPreviewMesh(Cylinder, Anchor, FRotator::ZeroRotator,
-			FVector(2.5f, 2.5f, 0.08f), FLinearColor(0.05f, 0.12f, 0.3f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Up * 35.f, FRotator(0.f, 25.f, 0.f),
-			FVector(0.1f, 1.8f, 0.05f), FLinearColor(0.95f, 0.2f, 0.15f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f - Right * 120.f + Up * 100.f,
-			FRotator::ZeroRotator, FVector(0.12f, 0.12f, 1.5f), FLinearColor(0.1f, 0.6f, 1.f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Right * 120.f + Up * 100.f,
-			FRotator::ZeroRotator, FVector(0.12f, 0.12f, 1.5f), FLinearColor(0.1f, 0.6f, 1.f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Up * 175.f,
-			FRotator(0.f, ViewRotation.Yaw, 0.f), FVector(0.12f, 2.52f, 0.12f), FLinearColor(0.1f, 0.8f, 1.f, 1.f));
-		break;
-	case 2: // Precision Surgeon: operating tray, safe corridor, and Fab scalpel.
-		SpawnPreviewMesh(Cube, Anchor + Up * 10.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
-			FVector(3.6f, 3.1f, 0.18f), FLinearColor(0.05f, 0.22f, 0.24f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor - Right * 130.f + Up * 22.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
-			FVector(2.f, 0.08f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Right * 130.f + Up * 22.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
-			FVector(2.f, 0.08f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
-		SpawnPreviewMesh(Sphere, Anchor + Up * 55.f, FRotator::ZeroRotator,
-			FVector(0.35f), FLinearColor(0.1f, 0.95f, 0.55f, 1.f));
-		if (UStaticMesh* Scalpel = LoadObject<UStaticMesh>(nullptr,
-			TEXT("/Game/ALIVE/Props/Scalpel/SM_Scalpel.SM_Scalpel")))
-		{
-			const float MaxExtent = FMath::Max(Scalpel->GetBounds().BoxExtent.GetMax(), 1.f);
-			const float UniformScale = 90.f / MaxExtent;
-			SpawnPreviewMesh(Scalpel, Anchor - Right * 70.f + Up * 145.f,
-				FRotator(10.f, 20.f, 70.f), FVector(UniformScale), FLinearColor::White, true);
-		}
-		else
-		{
-			SpawnPreviewMesh(Cube, Anchor + Up * 125.f, FRotator::ZeroRotator,
-				FVector(0.12f, 1.6f, 0.08f), FLinearColor::White);
-		}
-		break;
-	case 3: // Tilt Rhythm: four directional pads.
-		SpawnPreviewMesh(Cube, Anchor - Right * 170.f, FRotator::ZeroRotator,
-			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.1f, 0.55f, 1.f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Right * 170.f, FRotator::ZeroRotator,
-			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.95f, 0.25f, 0.55f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Forward * 170.f, FRotator::ZeroRotator,
-			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.75f, 0.25f, 0.95f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor - Forward * 170.f, FRotator::ZeroRotator,
-			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.1f, 0.9f, 0.65f, 1.f));
-		break;
-	default: // Bomb Defusal: body, dial, and three wires.
-		SpawnPreviewMesh(Cylinder, Anchor + Up * 50.f, FRotator::ZeroRotator,
-			FVector(2.8f, 2.8f, 1.45f), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
-		SpawnPreviewMesh(Cylinder, Anchor + Up * 130.f, FRotator::ZeroRotator,
-			FVector(0.65f, 0.34f, 0.12f), FLinearColor(0.95f, 0.25f, 0.12f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor - Right * 90.f + Up * 130.f, FRotator(0.f, 20.f, 0.f),
-			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.05f, 0.4f, 1.f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Up * 140.f, FRotator(0.f, -10.f, 0.f),
-			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.95f, 0.15f, 0.1f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Right * 90.f + Up * 130.f, FRotator(0.f, 35.f, 0.f),
-			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.1f, 0.9f, 0.3f, 1.f));
-		break;
+		const float MaxExtent = FMath::Max(Scalpel->GetBounds().BoxExtent.GetMax(), 1.f);
+		// Minimum-X blade vertex of SM_Scalpel, measured in UE mesh space.
+		BladeTipLocal = FVector(-195.628876, 14.703783, -3.983752);
+		const float UniformScale = 72.f / MaxExtent;
+		SpawnPreviewMesh(Scalpel, Anchor - Right * 70.f + Up * 145.f,
+			FRotator(10.f, 20.f, 70.f), FVector(UniformScale), FLinearColor::White, true);
 	}
+	else
+	{
+		BladeTipLocal = FVector(-50., 0., 0.);
+		SpawnPreviewMesh(Cube, Anchor + Up * 125.f, FRotator::ZeroRotator,
+			FVector(1.44f, .075f, .05f), FLinearColor::White);
+	}
+	UpdateSurgeon(FVector2D::ZeroVector, FVector2D(0.,4.), 4.f, 0.f);
+
 }
 
 AStaticMeshActor* AAlivePlayerController::SpawnPreviewMesh(UStaticMesh* Mesh, const FVector& Location,

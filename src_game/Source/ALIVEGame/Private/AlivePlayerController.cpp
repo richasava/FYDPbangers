@@ -27,6 +27,18 @@ void AAlivePlayerController::StartBalanceGame()
 	UWidgetBlueprintLibrary::SetInputMode_GameOnly(this);
 }
 
+void AAlivePlayerController::StartNativeMiniGame()
+{
+	SetPause(false);
+	bShowMouseCursor = false;
+	UWidgetBlueprintLibrary::SetInputMode_GameAndUIEx(
+		this, GameHub, EMouseLockMode::DoNotLock, false);
+	if (GameHub)
+	{
+		GameHub->SetKeyboardFocus();
+	}
+}
+
 void AAlivePlayerController::ShowGameHub()
 {
 	if (!GameHub)
@@ -41,6 +53,8 @@ void AAlivePlayerController::ShowGameHub()
 	if (GameHub)
 	{
 		GameHub->SetVisibility(ESlateVisibility::Visible);
+		GameHub->ShowMenuAndReset();
+		GameHub->SetKeyboardFocus();
 	}
 
 	bShowMouseCursor = true;

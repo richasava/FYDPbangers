@@ -18,6 +18,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void StartBalanceGame();
 
+	void StartNativeMiniGame();
+
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void ShowGameHub();
 

@@ -93,11 +93,15 @@ void AAlivePlayerController::SetBalanceSceneActive(bool bActive)
 
 	for (TActorIterator<ABallPlayerPawn> It(World); It; ++It)
 	{
-		It->SetActorHiddenInGame(!bActive);
+		// Keep the pawn and camera active for non-basin 3D scenes; hide only
+		// the physics ball itself.
+		It->SetActorHiddenInGame(false);
 		It->SetActorEnableCollision(bActive);
 		It->SetActorTickEnabled(bActive);
 		if (It->BallMesh)
 		{
+			It->BallMesh->SetVisibility(bActive, true);
+			It->BallMesh->SetHiddenInGame(!bActive, true);
 			It->BallMesh->SetSimulatePhysics(bActive);
 		}
 		if (bActive)
@@ -107,77 +111,157 @@ void AAlivePlayerController::SetBalanceSceneActive(bool bActive)
 	}
 }
 
+void AAlivePlayerController::UpdateDraftPreview(
+	int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float Progress)
+{
+	(void)Progress;
+	if (GameId == 1 && ActivePreviewActors.Num() > 2)
+	{
+		// Compass needle follows relative yaw input.
+		ActivePreviewActors[2]->SetActorRotation(FRotator(0.f, Yaw, 0.f));
+	}
+	else if (GameId == 2 && ActivePreviewActors.Num() > 5)
+	{
+		// Imported scalpel follows the hand orientation and procedure progress.
+		ActivePreviewActors.Last()->SetActorRotation(FRotator(Pitch, Yaw, Roll + 70.f));
+	}
+	else if (GameId == 3 && ActivePreviewActors.Num() >= 5)
+	{
+		const int32 Highlight = 1 + (Stage % 4);
+		for (int32 Index = 1; Index < 5; ++Index)
+		{
+			ActivePreviewActors[Index]->GetStaticMeshComponent()->SetWorldScale3D(
+				FVector(Index == Highlight ? 1.2f : 0.95f, Index == Highlight ? 1.2f : 0.95f, 0.18f));
+		}
+	}
+	else if (GameId == 4 && ActivePreviewActors.Num() >= 6)
+	{
+		ActivePreviewActors[2]->SetActorRotation(FRotator(0.f, Yaw, 0.f));
+		ActivePreviewActors[3]->SetActorHiddenInGame(Stage >= 3);
+	}
+}
+
 void AAlivePlayerController::SetDraftPreview(int32 GameId)
 {
-	if (ActivePreviewActor)
+	for (AStaticMeshActor* Actor : ActivePreviewActors)
 	{
-		ActivePreviewActor->Destroy();
-		ActivePreviewActor = nullptr;
+		if (Actor)
+		{
+			Actor->Destroy();
+		}
 	}
+	ActivePreviewActors.Reset();
 	if (GameId <= 0 || !GetWorld())
 	{
 		return;
 	}
 
-	UStaticMesh* Mesh = nullptr;
-	FVector Scale(1.f);
-	FRotator Rotation = FRotator::ZeroRotator;
-	FLinearColor Color(0.1f, 0.6f, 0.9f, 1.f);
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector Forward = ViewRotation.Vector();
+	const FVector Right = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Y);
+	const FVector Up = FVector::UpVector;
+	const FVector Anchor = ViewLocation + Forward * 720.f - Right * 170.f;
+
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	SpawnPreviewMesh(Cube, Anchor - Up * 90.f, FRotator::ZeroRotator,
+		FVector(4.5f, 3.2f, 0.12f), FLinearColor(0.025f, 0.06f, 0.1f, 1.f));
 
 	switch (GameId)
 	{
-	case 1:
-		Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-		Scale = FVector(2.8f, 2.8f, 0.12f);
-		Rotation = FRotator(90.f, 0.f, 0.f);
-		Color = FLinearColor(0.2f, 0.4f, 0.95f, 1.f);
+	case 1: // Heading Gates: compass and a lit target gate.
+		SpawnPreviewMesh(Cylinder, Anchor, FRotator::ZeroRotator,
+			FVector(2.5f, 2.5f, 0.08f), FLinearColor(0.05f, 0.12f, 0.3f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Up * 35.f, FRotator(0.f, 25.f, 0.f),
+			FVector(0.1f, 1.8f, 0.05f), FLinearColor(0.95f, 0.2f, 0.15f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f - Right * 120.f + Up * 100.f,
+			FRotator::ZeroRotator, FVector(0.12f, 0.12f, 1.5f), FLinearColor(0.1f, 0.6f, 1.f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Right * 120.f + Up * 100.f,
+			FRotator::ZeroRotator, FVector(0.12f, 0.12f, 1.5f), FLinearColor(0.1f, 0.6f, 1.f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Up * 245.f,
+			FRotator::ZeroRotator, FVector(1.3f, 0.12f, 0.12f), FLinearColor(0.1f, 0.8f, 1.f, 1.f));
 		break;
-	case 2:
-		Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/ALIVE/Props/Scalpel/SM_Scalpel.SM_Scalpel"));
-		if (Mesh)
+	case 2: // Precision Surgeon: operating tray, safe corridor, and Fab scalpel.
+		SpawnPreviewMesh(Cube, Anchor + Up * 10.f, FRotator::ZeroRotator,
+			FVector(3.6f, 2.3f, 0.18f), FLinearColor(0.05f, 0.22f, 0.24f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor - Right * 130.f + Up * 45.f, FRotator::ZeroRotator,
+			FVector(0.08f, 2.f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Right * 130.f + Up * 45.f, FRotator::ZeroRotator,
+			FVector(0.08f, 2.f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
+		SpawnPreviewMesh(Sphere, Anchor + Up * 55.f, FRotator::ZeroRotator,
+			FVector(0.35f), FLinearColor(0.1f, 0.95f, 0.55f, 1.f));
+		if (UStaticMesh* Scalpel = LoadObject<UStaticMesh>(nullptr,
+			TEXT("/Game/ALIVE/Props/Scalpel/SM_Scalpel.SM_Scalpel")))
 		{
-			Scale = FVector(4.f);
+			const float MaxExtent = FMath::Max(Scalpel->GetBounds().BoxExtent.GetMax(), 1.f);
+			const float UniformScale = 90.f / MaxExtent;
+			SpawnPreviewMesh(Scalpel, Anchor - Right * 70.f + Up * 145.f,
+				FRotator(10.f, 20.f, 70.f), FVector(UniformScale), FLinearColor::White, true);
 		}
-		else
-		{
-			Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-			Scale = FVector(0.08f, 1.4f, 0.04f);
-		}
-		Rotation = FRotator(10.f, 20.f, 35.f);
-		Color = FLinearColor(0.05f, 0.75f, 0.5f, 1.f);
 		break;
-	case 3:
-		Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-		Scale = FVector(2.4f, 2.4f, 0.12f);
-		Rotation = FRotator(0.f, 0.f, 15.f);
-		Color = FLinearColor(0.7f, 0.2f, 0.85f, 1.f);
+	case 3: // Tilt Rhythm: four directional pads.
+		SpawnPreviewMesh(Cube, Anchor - Right * 170.f, FRotator::ZeroRotator,
+			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.1f, 0.55f, 1.f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Right * 170.f, FRotator::ZeroRotator,
+			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.95f, 0.25f, 0.55f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Forward * 170.f, FRotator::ZeroRotator,
+			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.75f, 0.25f, 0.95f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor - Forward * 170.f, FRotator::ZeroRotator,
+			FVector(0.95f, 0.95f, 0.18f), FLinearColor(0.1f, 0.9f, 0.65f, 1.f));
 		break;
-	default:
-		Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-		Scale = FVector(1.8f, 1.8f, 0.7f);
-		Color = FLinearColor(0.85f, 0.12f, 0.08f, 1.f);
+	default: // Bomb Defusal: body, dial, and three wires.
+		SpawnPreviewMesh(Cylinder, Anchor + Up * 50.f, FRotator::ZeroRotator,
+			FVector(1.8f, 1.8f, 0.75f), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
+		SpawnPreviewMesh(Cylinder, Anchor + Up * 145.f, FRotator::ZeroRotator,
+			FVector(0.65f, 0.65f, 0.12f), FLinearColor(0.95f, 0.25f, 0.12f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor - Right * 90.f + Up * 165.f, FRotator(0.f, 20.f, 0.f),
+			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.05f, 0.4f, 1.f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Up * 170.f, FRotator(0.f, -10.f, 0.f),
+			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.95f, 0.15f, 0.1f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Right * 90.f + Up * 165.f, FRotator(0.f, 35.f, 0.f),
+			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.1f, 0.9f, 0.3f, 1.f));
 		break;
 	}
+}
 
-	ActivePreviewActor = GetWorld()->SpawnActor<AStaticMeshActor>(
-		FVector(0.f, 0.f, 220.f), Rotation);
-	if (!ActivePreviewActor || !Mesh)
+AStaticMeshActor* AAlivePlayerController::SpawnPreviewMesh(UStaticMesh* Mesh, const FVector& Location,
+	const FRotator& Rotation, const FVector& Scale, const FLinearColor& Color, bool bPreserveMaterial)
+{
+	if (!Mesh || !GetWorld())
 	{
-		return;
+		return nullptr;
 	}
 
-	UStaticMeshComponent* MeshComponent = ActivePreviewActor->GetStaticMeshComponent();
+	AStaticMeshActor* Actor = GetWorld()->SpawnActor<AStaticMeshActor>(Location, Rotation);
+	if (!Actor)
+	{
+		return nullptr;
+	}
+
+	UStaticMeshComponent* MeshComponent = Actor->GetStaticMeshComponent();
+	MeshComponent->SetMobility(EComponentMobility::Movable);
 	MeshComponent->SetStaticMesh(Mesh);
 	MeshComponent->SetWorldScale3D(Scale);
 	MeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(
-		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	MeshComponent->SetCastShadow(true);
+
+	if (!bPreserveMaterial)
 	{
-		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, ActivePreviewActor);
-		Material->SetVectorParameterValue(TEXT("Color"), Color);
-		Material->SetVectorParameterValue(TEXT("BaseColor"), Color);
-		Material->SetScalarParameterValue(TEXT("Metallic"), 0.45f);
-		Material->SetScalarParameterValue(TEXT("Roughness"), 0.25f);
-		MeshComponent->SetMaterial(0, Material);
+		if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(
+			nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, Actor);
+			Material->SetVectorParameterValue(TEXT("Color"), Color);
+			Material->SetVectorParameterValue(TEXT("BaseColor"), Color);
+			Material->SetScalarParameterValue(TEXT("Metallic"), 0.35f);
+			Material->SetScalarParameterValue(TEXT("Roughness"), 0.3f);
+			MeshComponent->SetMaterial(0, Material);
+		}
 	}
+
+	ActivePreviewActors.Add(Actor);
+	return Actor;
 }

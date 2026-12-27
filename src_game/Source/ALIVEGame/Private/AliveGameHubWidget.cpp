@@ -97,7 +97,7 @@ void UAliveGameHubWidget::NativeOnInitialized()
 	Panel = WidgetTree->ConstructWidget<UBorder>();
 	Panel->SetBrushColor(FLinearColor(0.012f, 0.035f, 0.065f, 0.985f));
 	Panel->SetPadding(FMargin(52.f, 38.f));
-	UOverlaySlot* PanelSlot = Root->AddChildToOverlay(Panel);
+	PanelSlot = Root->AddChildToOverlay(Panel);
 	PanelSlot->SetHorizontalAlignment(HAlign_Center);
 	PanelSlot->SetVerticalAlignment(VAlign_Center);
 
@@ -108,6 +108,10 @@ void UAliveGameHubWidget::NativeOnInitialized()
 
 void UAliveGameHubWidget::BuildMenu()
 {
+	PanelSlot->SetHorizontalAlignment(HAlign_Center);
+	PanelSlot->SetVerticalAlignment(VAlign_Center);
+	PanelSlot->SetPadding(FMargin(0.f));
+	Panel->SetPadding(FMargin(52.f, 38.f));
 	Content->ClearChildren();
 	ActiveGame = EAliveDraftGame::Menu;
 	ObjectiveText = nullptr;
@@ -146,21 +150,36 @@ void UAliveGameHubWidget::BuildMenu()
 
 void UAliveGameHubWidget::BuildGameScreen(const FString& Title, const FString& Instructions)
 {
+	PanelSlot->SetHorizontalAlignment(HAlign_Right);
+	PanelSlot->SetVerticalAlignment(VAlign_Fill);
+	PanelSlot->SetPadding(FMargin(0.f, 24.f, 24.f, 24.f));
+	Panel->SetPadding(FMargin(28.f, 32.f));
 	Content->ClearChildren();
-	AddLabel(WidgetTree, Content, Title, 34, true);
-	UTextBlock* InstructionsText = AddLabel(WidgetTree, Content, Instructions, 18);
+
+	USpacer* WidthGuide = WidgetTree->ConstructWidget<USpacer>();
+	WidthGuide->SetSize(FVector2D(420.f, 8.f));
+	Content->AddChildToVerticalBox(WidthGuide);
+
+	UTextBlock* TitleText = AddLabel(WidgetTree, Content, Title, 30, true);
+	TitleText->SetJustification(ETextJustify::Left);
+	UTextBlock* InstructionsText = AddLabel(WidgetTree, Content, Instructions, 16);
+	InstructionsText->SetJustification(ETextJustify::Left);
 	InstructionsText->SetColorAndOpacity(FSlateColor(FLinearColor(0.7f, 0.85f, 1.f, 1.f)));
 
-	ObjectiveText = AddLabel(WidgetTree, Content, TEXT("Preparing challenge..."), 26);
+	ObjectiveText = AddLabel(WidgetTree, Content, TEXT("Preparing challenge..."), 22, true);
+	ObjectiveText->SetJustification(ETextJustify::Left);
 	ProgressBar = WidgetTree->ConstructWidget<UProgressBar>();
 	ProgressBar->SetPercent(0.f);
 	ProgressBar->SetFillColorAndOpacity(FLinearColor(0.1f, 0.75f, 0.45f, 1.f));
 	UVerticalBoxSlot* ProgressSlot = Content->AddChildToVerticalBox(ProgressBar);
 	ProgressSlot->SetPadding(FMargin(0.f, 12.f));
 
-	TelemetryText = AddLabel(WidgetTree, Content, TEXT("Waiting for sensor..."), 18);
-	StateText = AddLabel(WidgetTree, Content, TEXT(""), 20);
-	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("Press M to return to Motion Arcade"), 16);
+	TelemetryText = AddLabel(WidgetTree, Content, TEXT("Waiting for sensor..."), 16);
+	TelemetryText->SetJustification(ETextJustify::Left);
+	StateText = AddLabel(WidgetTree, Content, TEXT(""), 17);
+	StateText->SetJustification(ETextJustify::Left);
+	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("M  /  RETURN TO ARCADE"), 14, true);
+	Footer->SetJustification(ETextJustify::Left);
 	Footer->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.8f, 1.f, 1.f)));
 }
 
@@ -367,6 +386,12 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		break;
 	default:
 		break;
+	}
+
+	if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
+	{
+		Controller->UpdateDraftPreview(
+			static_cast<int32>(ActiveGame), StageIndex, Roll, Pitch, Yaw, Progress);
 	}
 }
 

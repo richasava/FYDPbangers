@@ -6,6 +6,7 @@
 
 class AStaticMeshActor;
 class UAliveGameHubWidget;
+class UStaticMesh;
 
 UCLASS()
 class ALIVEGAME_API AAlivePlayerController : public APlayerController
@@ -20,6 +21,7 @@ public:
 	void StartBalanceGame();
 
 	void StartNativeMiniGame(int32 GameId);
+	void UpdateDraftPreview(int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float Progress);
 
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void ShowGameHub();
@@ -27,9 +29,12 @@ public:
 private:
 	void SetBalanceSceneActive(bool bActive);
 	void SetDraftPreview(int32 GameId);
+	AStaticMeshActor* SpawnPreviewMesh(UStaticMesh* Mesh, const FVector& Location,
+		const FRotator& Rotation, const FVector& Scale, const FLinearColor& Color,
+		bool bPreserveMaterial = false);
 
 	UPROPERTY(Transient)
-	TObjectPtr<AStaticMeshActor> ActivePreviewActor;
+	TArray<TObjectPtr<AStaticMeshActor>> ActivePreviewActors;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAliveGameHubWidget> GameHub;

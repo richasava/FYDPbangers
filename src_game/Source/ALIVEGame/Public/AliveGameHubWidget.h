@@ -7,6 +7,7 @@
 class AFinalDemoActor;
 class ATiltPlatformActorBase;
 class UBorder;
+class UOverlaySlot;
 class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
@@ -63,6 +64,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Panel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UOverlaySlot> PanelSlot;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> Content;

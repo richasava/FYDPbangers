@@ -8,10 +8,31 @@
 namespace alive {
 
 // Shared by the UE game-thread adapter and the unpaced host test.
+// Sequence numbers wrap at 2^32. A held or duplicated packet never renews
+// freshness. After a link timeout, allow a changed counter from a rebooted board.
+struct FrameOrder {
+    std::uint32_t last = 0;
+    double received = -1.;
+    bool Accept(std::uint32_t seq, double now, double timeout) {
+        const std::uint32_t step = seq - last;
+        if (received >= 0. && (step == 0 || (step >= 0x80000000u && now-received <= timeout))) return false;
+        last = seq;
+        received = now;
+        return true;
+    }
+};
+
+// Reject non-finite input before it can reach interpolation or angle unwinding.
+// A gyro can integrate multiple full turns. Wrap that value in constant time.
+inline bool ValidPose(float roll, float pitch, float yaw) {
+    return std::isfinite(roll) && std::isfinite(pitch) && std::isfinite(yaw)
+        && std::abs(roll) <= 360.f && std::abs(pitch) <= 360.f;
+}
+
 struct Controls {
     int roll = 0, pitch = 0, yaw = 0;
     bool heart = false, skin = false, center = false, drop = false;
-    bool held = false;
+    bool held = false, fine = false;
 };
 
 struct KeyboardDevice {
@@ -41,12 +62,13 @@ struct KeyboardDevice {
         if (keys.center) {
             Center();
         } else {
-            const float r = frame.imu_roll + keys.roll * 0.45f;
-            const float p = frame.imu_pitch + keys.pitch * 0.45f;
+            const float gain = keys.fine ? .25f : 1.f;
+            const float r = frame.imu_roll + keys.roll * 0.45f * gain;
+            const float p = frame.imu_pitch + keys.pitch * 0.45f * gain;
             const float scale = std::max(1.f, std::hypot(r, p) / 25.f);
             frame.imu_roll = r / scale;
             frame.imu_pitch = p / scale;
-            frame.imu_yaw = std::remainder(frame.imu_yaw + keys.yaw * 0.6f, 360.f);
+            frame.imu_yaw = std::remainder(frame.imu_yaw + keys.yaw * 0.6f * gain, 360.f);
         }
         // Use known rest values during the short synthetic baseline.
         if (frame.seq % 4 == 0 || !frame.hr_bpm)
@@ -81,7 +103,7 @@ struct AdaptiveInput {
     }
 
     void Receive(BiometricSample value, std::uint32_t now) {
-        value.hr_valid &= std::isfinite(value.hr_bpm) && value.hr_bpm > 0.f;
+        value.hr_valid &= std::isfinite(value.hr_bpm) && value.hr_bpm > 0.f && value.hr_bpm <= 300.f;
         value.gsr_valid &= std::isfinite(value.gsr_conductance) &&
                            value.gsr_conductance >= 0.f && value.gsr_conductance <= 1.f;
         sample = value;

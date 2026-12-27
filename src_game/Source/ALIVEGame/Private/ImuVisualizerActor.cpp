@@ -81,8 +81,10 @@ void AImuVisualizerActor::OnSocketDataReceived(const FArrayReaderPtr& ArrayReade
 	ArrayReaderPtr->Serialize(&Frame.AccelZg, sizeof(float));
 
 	FScopeLock Lock(&FrameLock);
+	const double Received = FPlatformTime::Seconds();
+	if (!Order.Accept(Frame.Seq, Received, InputTimeoutSeconds)) return;
 	PendingFrame = Frame;
-	PendingReceivedAt = FPlatformTime::Seconds();
+	PendingReceivedAt = Received;
 	bHasPendingFrame = true;
 }
 
@@ -102,8 +104,7 @@ void AImuVisualizerActor::Tick(float DeltaSeconds)
 		if (bHasPendingFrame)
 		{
 			Frame = PendingFrame;
-			bHadFrame = FPlatformTime::Seconds() - PendingReceivedAt <= InputTimeoutSeconds
-				&& FMath::IsFinite(Frame.RollDeg) && FMath::IsFinite(Frame.PitchDeg) && FMath::IsFinite(Frame.YawDeg);
+			bHadFrame = FPlatformTime::Seconds() - PendingReceivedAt <= InputTimeoutSeconds;
 			bHasPendingFrame = false;
 		}
 	}
@@ -113,6 +114,12 @@ void AImuVisualizerActor::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (!alive::ValidPose(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg))
+	{
+		ClearInput();
+		return;
+	}
+	Frame.YawDeg = std::remainder(Frame.YawDeg, 360.f);
 	ApplyTiltDegrees(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg, Frame.TimestampMs);
 	OnImuFrameReceived.Broadcast(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg);
 }
@@ -136,6 +143,7 @@ void AImuVisualizerActor::TickKeyboard(float DeltaSeconds)
 	const bool Left = Down(EKeys::A) || Down(EKeys::Left);
 	const bool Up = Down(EKeys::W) || Down(EKeys::Up);
 	const bool Back = Down(EKeys::S) || Down(EKeys::Down);
+	Keys.fine = Down(EKeys::LeftShift) || Down(EKeys::RightShift);
 	Keys.roll = Right - Left;
 	Keys.pitch = Up - Back;
 	Keys.yaw = Down(EKeys::E) - Down(EKeys::Q);

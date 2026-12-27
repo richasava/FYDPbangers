@@ -5,8 +5,57 @@
 #include <cstdio>
 #include <limits>
 
-int main() {
+// Same input trace in all three runs. Only conductance and its validity differ.
+static void CompareShieldResponse() {
     using namespace alive;
+    Runner runners[3];
+    AdaptiveInput policies[3];
+    KeyboardDevice devices[3];
+    for (auto& policy : policies) policy.Reset(true);
+    for (int i=0; i<830; ++i) {
+        for (int mode=0; mode<3; ++mode) {
+            Controls keys;
+            keys.skin = i >= 220 && mode != 0;
+            keys.roll = i >= 620 && i < 660;
+            const bool fresh = devices[mode].Step(keys);
+            assert(fresh);
+            auto f = devices[mode].frame;
+            if (mode == 2 && i >= 220) f.gsr_valid = false;
+            auto& policy = policies[mode];
+            policy.Receive(f, f.timestamp_ms);
+            const auto& base = policy.calibration.GsrBaseline();
+            if (i >= 220) assert(base.valid);
+            auto& r = runners[mode];
+            r.Step(f.imu_roll, f.imu_pitch, f.gsr_conductance - float(base.mean), f.gsr_valid && base.valid);
+            assert(r.x == runners[0].x && r.vx == runners[0].vx && r.y == runners[0].y);
+        }
+        if (i == 619) {
+            assert(runners[1].shield > .84f && runners[0].shield < .22f);
+            assert(runners[0].shield == runners[2].shield);
+            std::printf("At 6.2s: shield at rest %.1f%%, raised GSR %.1f%%, missing GSR %.1f%%\n",
+                100*runners[0].shield,100*runners[1].shield,100*runners[2].shield);
+        }
+    }
+    assert(runners[0].x > Runner::Hazards[0] && runners[0].x < Runner::Hazards[1]);
+    assert(runners[0].health == 80 && runners[1].health == 100 && runners[2].health == 80);
+    std::printf("At 8.3s: same position %.1f, HP at rest %d, raised GSR %d, missing GSR %d\n",
+        runners[0].x,runners[0].health,runners[1].health,runners[2].health);
+}
+
+int main() {
+    CompareShieldResponse();
+    using namespace alive;
+    FrameOrder order;
+    assert(order.Accept(0xfffffffeu, 0., .35));
+    assert(order.Accept(0u, .01, .35)); // Counter wrap with one lost sample
+    assert(!order.Accept(0u, .12, .35));
+    assert(!order.Accept(0xffffffffu, .20, .35));
+    assert(order.Accept(124u, .25, .35));
+    assert(!order.Accept(124u, .75, .35));
+    assert(order.Accept(1u, .76, .35)); // Reboot after timeout
+    assert(ValidPose(50, -62, 7200));
+    assert(!ValidPose(500, 0, 0));
+    assert(!ValidPose(1, 0, std::numeric_limits<float>::infinity()));
     assert(Runner::Axis(3.f) == 0.f);
     assert(Runner::Axis(15.f) == 1.f);
     assert(Runner::Axis(-10000.f) == -1.f);
@@ -30,6 +79,17 @@ int main() {
     assert(boosted.shield == 1.f && plain.shield < .2f);
 
     KeyboardDevice device;
+    KeyboardDevice fine;
+    fine.Step({});
+    Controls gentle;
+    gentle.fine = true;
+    gentle.roll = 1;
+    gentle.pitch = -1;
+    gentle.yaw = 1;
+    for (int i=0; i<10; ++i) fine.Step(gentle);
+    assert(std::abs(fine.frame.imu_roll - 1.125f) < .001f);
+    assert(std::abs(fine.frame.imu_pitch + 1.125f) < .001f);
+    assert(std::abs(fine.frame.imu_yaw - 1.5f) < .001f);
     AdaptiveInput policy;
     policy.Reset(true);
     int pauses = 0;

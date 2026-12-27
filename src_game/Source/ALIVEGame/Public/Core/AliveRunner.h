@@ -23,6 +23,12 @@ struct Runner {
         return std::copysign(amount * amount * (3.f - 2.f * amount), roll);
     }
 
+    // Fraction of a full shield restored per second, also displayed by the HUD.
+    static float RechargeRate(float gsrRise, bool validGsr) {
+        const float bonus = validGsr && std::isfinite(gsrRise) ? std::clamp(gsrRise / .3f, 0.f, 1.f) : 0.f;
+        return .035f + .16f * bonus;
+    }
+
     void Step(float roll, float pitch, float gsrRise, bool validGsr) {
         if (Done()) return;
         constexpr float dt = 0.01f;
@@ -39,8 +45,7 @@ struct Runner {
         if (y == 0) vy = 0;
 
         // Rising baseline-relative conductance grants assistance, never a penalty.
-        const float bonus = validGsr && std::isfinite(gsrRise) ? std::clamp(gsrRise / .3f, 0.f, 1.f) : 0.f;
-        shield = std::min(1.f, shield + dt * (.035f + .16f * bonus));
+        shield = std::min(1.f, shield + dt * RechargeRate(gsrRise, validGsr));
         immunity = std::max(0.f, immunity - dt);
         unsigned bit = 1;
         for (int h : Hazards) {

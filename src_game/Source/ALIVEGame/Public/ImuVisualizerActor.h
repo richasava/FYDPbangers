@@ -71,6 +71,7 @@ private:
 	FUdpSocketReceiver* SocketReceiver = nullptr;
 
 	FCriticalSection FrameLock;
+	alive::FrameOrder Order;
 	FImuFrame PendingFrame;
 	bool bHasPendingFrame = false;
 };

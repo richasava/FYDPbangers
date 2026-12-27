@@ -62,12 +62,14 @@ private:
 	// Coalesce continuous poses while the game thread is busy.
 	FCriticalSection FrameLock;
 	TOptional<FAliveBiometricFrame> PendingFrame;
-	double ReceivedAt = 0.;
+	alive::FrameOrder Order;
+	double NextConnect = 0.;
+	double NextSubscribe = 0.;
+	uint32 Session = 0;
+	bool bSubscribed = false;
 
-	void HandleConnect(EMQTTConnectReturnCode ReturnCode);
 	void HandleBiometricsMessage(const FMQTTClientMessage& Message);
-
-	void ApplyConnected(bool bConnected);
+	void MaintainLink(double Now);
 	void ApplyBiometricFrame(const FAliveBiometricFrame& Frame);
 
 	// Uses the plugin's plain C++ interface (IMQTTCoreModule/IMQTTClient)

@@ -59,8 +59,17 @@ bool FAliveArcadeTest::RunTest(const FString&)
 			if (!Hub.IsValid()) return;
 			const auto* Controller = Cast<AAlivePlayerController>(Hub->GetOwningPlayer());
 			const auto* Ball = Cast<ABallPlayerPawn>(Hub->GetOwningPlayerPawn());
-			const auto* Platform = Hub->TelemetryPlatform.Get();
+			auto* Platform = Hub->TelemetryPlatform.Get();
 			if (!Controller || !Ball || !Platform) { AddError(TEXT("Missing gameplay actor")); return; }
+			if (Index == 0)
+			{
+				const auto* Goal = FindObject<UStaticMeshComponent>(Platform, TEXT("CenterGoal"));
+				if (TestNotNull(TEXT("Basin target"), Goal))
+				{
+					TestEqual(TEXT("Target radius in cm"), Goal->Bounds.BoxExtent.X, 100., 0.5);
+					TestFalse(TEXT("Target cannot block the ball"), Goal->IsCollisionEnabled());
+				}
+			}
 			TestTrue(TEXT("SIM fresh"), Platform->IsKeyboardSim() && Platform->bInputFresh);
 			TestEqual(TEXT("Basin collision isolated"), Platform->GetActorEnableCollision(), Index==0);
 			TestEqual(TEXT("Ball physics isolated"), Ball->BallMesh->IsSimulatingPhysics(), Index==0);

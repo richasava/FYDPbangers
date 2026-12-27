@@ -107,13 +107,14 @@ void AAlivePlayerController::SetBalanceSceneActive(bool bActive)
 		// Keep the pawn and camera active for non-basin 3D scenes; hide only
 		// the physics ball itself.
 		It->SetActorHiddenInGame(false);
+		if (!bActive && It->BallMesh) It->BallMesh->SetSimulatePhysics(false);
 		It->SetActorEnableCollision(bActive);
 		It->SetActorTickEnabled(bActive);
 		if (It->BallMesh)
 		{
 			It->BallMesh->SetVisibility(bActive, true);
 			It->BallMesh->SetHiddenInGame(!bActive, true);
-			It->BallMesh->SetSimulatePhysics(bActive);
+			if (bActive) It->BallMesh->SetSimulatePhysics(true);
 		}
 		if (bActive)
 		{
@@ -123,9 +124,8 @@ void AAlivePlayerController::SetBalanceSceneActive(bool bActive)
 }
 
 void AAlivePlayerController::UpdateDraftPreview(
-	int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float Progress)
+	int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float ToolPhase)
 {
-	(void)Progress;
 	if (GameId == 1 && ActivePreviewActors.Num() > 2)
 	{
 		// Compass needle follows relative yaw input.
@@ -133,8 +133,15 @@ void AAlivePlayerController::UpdateDraftPreview(
 	}
 	else if (GameId == 2 && ActivePreviewActors.Num() > 5)
 	{
-		// Imported scalpel follows the hand orientation and procedure progress.
-		ActivePreviewActors.Last()->SetActorRotation(FRotator(Pitch, Yaw, Roll + 70.f));
+		const FVector Origin = ActivePreviewActors[0]->GetActorLocation();
+		const FVector Across = ActivePreviewActors[0]->GetActorRightVector();
+		const FVector Along = ActivePreviewActors[0]->GetActorForwardVector();
+		const FVector Target = Origin + Across * (50.f * FMath::Sin(ToolPhase))
+			+ Along * (40.f * FMath::Cos(ToolPhase * 0.77f)) + FVector::UpVector * 77.f;
+		ActivePreviewActors[4]->SetActorLocation(Target);
+		const FVector Tool = Origin + Across * (10.f * FMath::Clamp(Roll, -10.f, 10.f))
+			+ Along * (10.f * FMath::Clamp(Pitch, -10.f, 10.f)) + FVector::UpVector * 145.f;
+		ActivePreviewActors.Last()->SetActorLocationAndRotation(Tool, FRotator(Pitch, Yaw, Roll + 70.f));
 	}
 	else if (GameId == 3 && ActivePreviewActors.Num() >= 5)
 	{

@@ -22,7 +22,7 @@ public:
 	void StartBalanceGame();
 
 	void StartNativeMiniGame(int32 GameId);
-	void UpdateDraftPreview(int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float Progress);
+	void UpdateDraftPreview(int32 GameId, int32 Stage, float Roll, float Pitch, float Yaw, float ToolPhase);
 
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void ShowGameHub();

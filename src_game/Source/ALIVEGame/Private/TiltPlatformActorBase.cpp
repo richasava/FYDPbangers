@@ -38,6 +38,15 @@ ATiltPlatformActorBase::ATiltPlatformActorBase()
 	WallAnchor->SetRelativeLocation(FVector::ZeroVector);
 	WallAnchor->SetRelativeRotation(FRotator::ZeroRotator);
 
+	// The unscaled anchor follows the tilt without stretching the target.
+	GoalDisc = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CenterGoal"));
+	GoalDisc->SetupAttachment(WallAnchor);
+	GoalDisc->SetMobility(EComponentMobility::Movable);
+	GoalDisc->SetCollisionProfileName(TEXT("NoCollision"));
+	GoalDisc->SetGenerateOverlapEvents(false);
+	GoalDisc->SetCastShadow(false);
+	if (CylinderMeshAsset.Succeeded()) GoalDisc->SetStaticMesh(CylinderMeshAsset.Object);
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMeshAsset(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	for (int32 i = 0; i < NumBoundaryWallSegments; ++i)
 	{
@@ -84,6 +93,12 @@ void ATiltPlatformActorBase::BeginPlay()
 		BasinMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.2f);
 		BasinMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.35f);
 		VisualMesh->SetMaterial(0, BasinMaterial);
+
+		UMaterialInstanceDynamic* GoalMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		const FLinearColor Mint(0.02f, 0.6f, 0.29f);
+		GoalMaterial->SetVectorParameterValue(TEXT("Color"), Mint);
+		GoalMaterial->SetVectorParameterValue(TEXT("BaseColor"), Mint);
+		GoalDisc->SetMaterial(0, GoalMaterial);
 
 		UMaterialInstanceDynamic* RimMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
 		RimMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.65f, 0.85f, 1.f));
@@ -164,6 +179,10 @@ void ATiltPlatformActorBase::UpdateBoundaryWalls()
 	const FBoxSphereBounds LocalBounds = VisualMesh->GetStaticMesh()->GetBounds();
 	const float ActualRadius = LocalBounds.BoxExtent.X * PlatformScale.X;
 	const float TopSurfaceZ = (LocalBounds.Origin.Z + LocalBounds.BoxExtent.Z) * PlatformScale.Z;
+
+	const float GoalScale = GoalRadiusCm / LocalBounds.BoxExtent.X;
+	GoalDisc->SetRelativeScale3D(FVector(GoalScale, GoalScale, 0.004f));
+	GoalDisc->SetRelativeLocation(FVector(0, 0, TopSurfaceZ + 0.25f));
 
 	// Extend the wall down into the disc rather than starting exactly at the
 	// computed surface, so a small mismatch in that estimate still can't

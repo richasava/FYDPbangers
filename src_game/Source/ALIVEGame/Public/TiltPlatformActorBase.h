@@ -18,6 +18,8 @@ class ALIVEGAME_API ATiltPlatformActorBase : public AActor
 public:
 	ATiltPlatformActorBase();
 
+	static constexpr float GoalRadiusCm = 100.f;
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -133,6 +135,9 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> BoundaryWalls;
+
+	UPROPERTY(VisibleAnywhere, Category = "ALIVE")
+	TObjectPtr<UStaticMeshComponent> GoalDisc;
 
 	static constexpr int32 NumBoundaryWallSegments = 48;
 };

@@ -13,6 +13,7 @@
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Components/Spacer.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -97,7 +98,9 @@ void UAliveGameHubWidget::NativeOnInitialized()
 	UBorder* Background = WidgetTree->ConstructWidget<UBorder>();
 	Background->SetBrushColor(FLinearColor(.009f, .014f, .048f));
 	Background->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Root->AddChildToOverlay(Background);
+	UOverlaySlot* BackSlot = Root->AddChildToOverlay(Background);
+	BackSlot->SetHorizontalAlignment(HAlign_Fill);
+	BackSlot->SetVerticalAlignment(VAlign_Fill);
 
 	Panel = WidgetTree->ConstructWidget<UBorder>();
 	Panel->SetBrushColor(FLinearColor(0.012f, 0.035f, 0.065f, 0.985f));
@@ -306,7 +309,8 @@ void UAliveGameHubWidget::StartBalanceBasin()
 	ResetGameState();
 	ActiveGame = EAliveDraftGame::BalanceBasin;
 	FindTelemetryPlatform();
-	BuildGameScreen(TEXT("BALANCE BASIN"), TEXT("Tilt to bring the ball within 50 cm of center. Hold for five seconds."));
+	BuildGameScreen(TEXT("BALANCE BASIN"), FString::Printf(
+		TEXT("Keep the ball inside the mint target for five seconds. Radius %.0f cm."), ATiltPlatformActorBase::GoalRadiusCm));
 	if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
 	{
 		Controller->StartBalanceGame();
@@ -445,11 +449,15 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	case EAliveDraftGame::BalanceBasin:
 		if (const APawn* Ball = GetOwningPlayerPawn())
 		{
-			const double Radius = FVector::Dist2D(Ball->GetActorLocation(), TelemetryPlatform->GetActorLocation());
-			StageTimeSeconds = Radius <= 50. ? StageTimeSeconds + InDeltaTime : 0.f;
+			// Measure in the tilted plane, using centimetres rather than scaled mesh units.
+			const FVector Local = TelemetryPlatform->VisualMesh->GetComponentTransform()
+				.InverseTransformPositionNoScale(Ball->GetActorLocation());
+			const double Radius = Local.Size2D();
+			const bool bInside = Radius <= ATiltPlatformActorBase::GoalRadiusCm;
+			StageTimeSeconds = bInside ? StageTimeSeconds + InDeltaTime : 0.f;
 			ProgressBar->SetPercent(FMath::Min(StageTimeSeconds / 5.f, 1.f));
 			ObjectiveText->SetText(FText::FromString(FString::Printf(TEXT("CENTER   %.1f / 5 s"), StageTimeSeconds)));
-			StateText->SetText(FText::FromString(FString::Printf(TEXT("Distance   %.0f cm"), Radius)));
+			StateText->SetText(FText::FromString(FString::Printf(TEXT("%s   /   %.0f cm"), bInside ? TEXT("INSIDE") : TEXT("OUTSIDE"), Radius)));
 			if (StageTimeSeconds >= 5.f) FinishGame(TEXT("Basin balanced."));
 		}
 		break;
@@ -473,7 +481,7 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	{
 		Controller->UpdateDraftPreview(
 			static_cast<int32>(ActiveGame), ActiveGame == EAliveDraftGame::TiltRhythm ? HighlightPad : StageIndex,
-			Roll, Pitch, FMath::UnwindDegrees(Yaw - YawBaseline), Progress);
+			Roll, Pitch, FMath::UnwindDegrees(Yaw - YawBaseline), ToolPhase);
 	}
 }
 

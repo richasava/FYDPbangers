@@ -71,6 +71,7 @@ void ATiltPlatformActorBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	Adaptive.Reset(IsKeyboardSim());
 	AppStartTimeSeconds = FPlatformTime::Seconds();
 	LastInputTimeSeconds = -1.0;
 
@@ -99,6 +100,16 @@ void ATiltPlatformActorBase::BeginPlay()
 	}
 }
 
+void ATiltPlatformActorBase::ClearInput()
+{
+	LastInputTimeSeconds = -1.0;
+	bInputFresh = false;
+	LastRollDeg = LastPitchDeg = LastYawDeg = 0.f;
+	TargetPlatformRotation = FRotator::ZeroRotator;
+	Adaptive.Invalidate();
+	RecenterYaw();
+}
+
 void ATiltPlatformActorBase::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -112,6 +123,7 @@ void ATiltPlatformActorBase::Tick(float DeltaSeconds)
 		if (!bInputFresh)
 		{
 			TargetPlatformRotation = FRotator::ZeroRotator;
+			Adaptive.Invalidate();
 		}
 	}
 	else

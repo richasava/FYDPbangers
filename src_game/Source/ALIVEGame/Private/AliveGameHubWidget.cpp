@@ -46,8 +46,8 @@ UButton* AddGameCard(UWidgetTree* Tree, UVerticalBox* Parent, const FString& Tit
 	Button->AddChild(Row);
 
 	USizeBox* IconSize = Tree->ConstructWidget<USizeBox>();
-	IconSize->SetWidthOverride(76.f);
-	IconSize->SetHeightOverride(64.f);
+	IconSize->SetWidthOverride(60.f);
+	IconSize->SetHeightOverride(50.f);
 	UBorder* IconBackground = Tree->ConstructWidget<UBorder>();
 	IconBackground->SetBrushColor(Accent);
 	IconBackground->SetPadding(FMargin(8.f));
@@ -55,7 +55,7 @@ UButton* AddGameCard(UWidgetTree* Tree, UVerticalBox* Parent, const FString& Tit
 	UTextBlock* Icon = Tree->ConstructWidget<UTextBlock>();
 	Icon->SetText(FText::FromString(Glyph));
 	Icon->SetJustification(ETextJustify::Center);
-	Icon->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 30));
+	Icon->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 20));
 	Icon->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	IconBackground->SetContent(Icon);
 	UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(IconSize);
@@ -65,14 +65,14 @@ UButton* AddGameCard(UWidgetTree* Tree, UVerticalBox* Parent, const FString& Tit
 	UVerticalBox* Copy = Tree->ConstructWidget<UVerticalBox>();
 	UTextBlock* TitleText = Tree->ConstructWidget<UTextBlock>();
 	TitleText->SetText(FText::FromString(Title));
-	FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 23);
+	FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle(TEXT("BoldItalic"), 18);
 	TitleFont.LetterSpacing = 45;
 	TitleText->SetFont(TitleFont);
 	TitleText->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	Copy->AddChildToVerticalBox(TitleText);
 	UTextBlock* SubtitleText = Tree->ConstructWidget<UTextBlock>();
 	SubtitleText->SetText(FText::FromString(Subtitle));
-	SubtitleText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 15));
+	SubtitleText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 12));
 	SubtitleText->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.72f, 0.85f, 1.f)));
 	Copy->AddChildToVerticalBox(SubtitleText);
 	UHorizontalBoxSlot* CopySlot = Row->AddChildToHorizontalBox(Copy);
@@ -94,11 +94,18 @@ void UAliveGameHubWidget::NativeOnInitialized()
 	UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>();
 	WidgetTree->RootWidget = Root;
 
+	UBorder* Background = WidgetTree->ConstructWidget<UBorder>();
+	Background->SetBrushColor(FLinearColor(.009f, .014f, .048f));
+	Background->SetVisibility(ESlateVisibility::HitTestInvisible);
+	Root->AddChildToOverlay(Background);
+
 	Panel = WidgetTree->ConstructWidget<UBorder>();
 	Panel->SetBrushColor(FLinearColor(0.012f, 0.035f, 0.065f, 0.985f));
-	Panel->SetPadding(FMargin(52.f, 38.f));
-	PanelSlot = Root->AddChildToOverlay(Panel);
-	PanelSlot->SetHorizontalAlignment(HAlign_Center);
+	Panel->SetPadding(FMargin(22.f, 16.f));
+	USizeBox* Shell = WidgetTree->ConstructWidget<USizeBox>();
+	Shell->AddChild(Panel);
+	PanelSlot = Root->AddChildToOverlay(Shell);
+	PanelSlot->SetHorizontalAlignment(HAlign_Left);
 	PanelSlot->SetVerticalAlignment(VAlign_Center);
 
 	Content = WidgetTree->ConstructWidget<UVerticalBox>();
@@ -108,10 +115,14 @@ void UAliveGameHubWidget::NativeOnInitialized()
 
 void UAliveGameHubWidget::BuildMenu()
 {
-	PanelSlot->SetHorizontalAlignment(HAlign_Center);
+	PanelSlot->SetHorizontalAlignment(HAlign_Left);
 	PanelSlot->SetVerticalAlignment(VAlign_Center);
-	PanelSlot->SetPadding(FMargin(0.f));
-	Panel->SetPadding(FMargin(52.f, 38.f));
+	CastChecked<UOverlay>(WidgetTree->RootWidget)->GetChildAt(0)->SetVisibility(ESlateVisibility::HitTestInvisible);
+	PanelSlot->SetPadding(FMargin(38.f, 0.f, 0.f, 0.f));
+	CastChecked<USizeBox>(Panel->GetParent())->SetWidthOverride(492.f);
+	Cards.Reset();
+	ControlsHelp = nullptr;
+	Panel->SetPadding(FMargin(22.f, 16.f));
 	Content->ClearChildren();
 	ActiveGame = EAliveDraftGame::Menu;
 	ObjectiveText = nullptr;
@@ -119,30 +130,41 @@ void UAliveGameHubWidget::BuildMenu()
 	StateText = nullptr;
 	ProgressBar = nullptr;
 
-	UTextBlock* Eyebrow = AddLabel(WidgetTree, Content, TEXT("BIOMETRIC PLAY LAB"), 14, true);
+	UTextBlock* Eyebrow = AddLabel(WidgetTree, Content, TEXT("A L I V E    /    0 6   W O R L D S"), 14, true);
 	Eyebrow->SetColorAndOpacity(FSlateColor(FLinearColor(0.2f, 0.8f, 1.f, 1.f)));
-	AddLabel(WidgetTree, Content, TEXT("ALIVE MOTION ARCADE"), 38, true);
-	AddLabel(WidgetTree, Content, TEXT("Choose a live motion-control experiment"), 17);
+	UTextBlock* Logo = AddLabel(WidgetTree, Content, TEXT("MOTION ARCADE"), 30, true);
+	Logo->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("BoldItalic"), 31));
+	Logo->SetShadowOffset(FVector2D(3.f, 4.f));
+	Logo->SetShadowColorAndOpacity(FLinearColor(0.16f, 0.05f, 0.42f));
+	FindTelemetryPlatform();
+	const bool bSim = TelemetryPlatform.IsValid() && TelemetryPlatform->IsKeyboardSim();
+	AddLabel(WidgetTree, Content, bSim ? TEXT("KEYBOARD SIM    /    Select a game")
+		: TEXT("EXTERNAL INPUT    /    Select a game"), 13);
 
 	USpacer* Spacer = WidgetTree->ConstructWidget<USpacer>();
-	Spacer->SetSize(FVector2D(700.f, 18.f));
+	Spacer->SetSize(FVector2D(390.f, 6.f));
 	Content->AddChildToVerticalBox(Spacer);
 
 	UButton* BalanceButton = AddGameCard(WidgetTree, Content,
-		TEXT("BALANCE BASIN"), TEXT("ROLL + PITCH  /  PHYSICS"), TEXT("O"), FLinearColor(0.05f, 0.55f, 0.85f, 1.f));
+		TEXT("BALANCE BASIN"), TEXT("ROLL + PITCH  /  PHYSICS"), TEXT("01"), FLinearColor(0.05f, 0.55f, 0.85f, 1.f));
 	BalanceButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartBalanceBasin);
 	UButton* HeadingButton = AddGameCard(WidgetTree, Content,
-		TEXT("HEADING GATES"), TEXT("YAW  /  ORIENTATION"), TEXT("N"), FLinearColor(0.25f, 0.45f, 0.95f, 1.f));
+		TEXT("HEADING GATES"), TEXT("YAW  /  ORIENTATION"), TEXT("02"), FLinearColor(0.25f, 0.45f, 0.95f, 1.f));
 	HeadingButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartHeadingGates);
 	UButton* SurgeonButton = AddGameCard(WidgetTree, Content,
-		TEXT("PRECISION SURGEON"), TEXT("STEADINESS  /  SCALPEL"), TEXT("/"), FLinearColor(0.05f, 0.7f, 0.5f, 1.f));
+		TEXT("PRECISION SURGEON"), TEXT("STEADINESS  /  SCALPEL"), TEXT("03"), FLinearColor(0.05f, 0.7f, 0.5f, 1.f));
 	SurgeonButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartPrecisionSurgeon);
 	UButton* RhythmButton = AddGameCard(WidgetTree, Content,
-		TEXT("TILT RHYTHM"), TEXT("ROLL + PITCH  /  TIMING"), TEXT("||"), FLinearColor(0.75f, 0.25f, 0.85f, 1.f));
+		TEXT("TILT RHYTHM"), TEXT("ROLL + PITCH  /  TIMING"), TEXT("04"), FLinearColor(0.75f, 0.25f, 0.85f, 1.f));
 	RhythmButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartTiltRhythm);
 	UButton* BombButton = AddGameCard(WidgetTree, Content,
-		TEXT("BOMB DEFUSAL"), TEXT("COMBINED MOTION  /  TIMER"), TEXT("!"), FLinearColor(0.9f, 0.25f, 0.2f, 1.f));
+		TEXT("BOMB DEFUSAL"), TEXT("COMBINED MOTION  /  TIMER"), TEXT("05"), FLinearColor(0.9f, 0.25f, 0.2f, 1.f));
 	BombButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartBombDefusal);
+
+	UButton* RunButton = AddGameCard(WidgetTree, Content,
+		TEXT("MOSSLIGHT"), TEXT("PIXEL RUN  /  ROLL + JUMP + GSR"), TEXT("06"), FLinearColor(0.05f, 0.6f, 0.4f));
+	RunButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartMosslight);
+	Cards = {BalanceButton, HeadingButton, SurgeonButton, RhythmButton, BombButton, RunButton};
 
 	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("M  /  RETURN TO ARCADE"), 14, true);
 	Footer->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.8f, 1.f, 1.f)));
@@ -150,23 +172,27 @@ void UAliveGameHubWidget::BuildMenu()
 
 void UAliveGameHubWidget::BuildGameScreen(const FString& Title, const FString& Instructions)
 {
+	Cards.Reset();
+	CastChecked<UOverlay>(WidgetTree->RootWidget)->GetChildAt(0)->SetVisibility(
+		ActiveGame == EAliveDraftGame::Mosslight ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	CastChecked<USizeBox>(Panel->GetParent())->SetWidthOverride(350.f);
 	PanelSlot->SetHorizontalAlignment(HAlign_Right);
 	PanelSlot->SetVerticalAlignment(VAlign_Fill);
 	PanelSlot->SetPadding(FMargin(0.f, 24.f, 24.f, 24.f));
-	Panel->SetPadding(FMargin(28.f, 32.f));
+	Panel->SetPadding(FMargin(18.f, 22.f));
 	Content->ClearChildren();
 
 	USpacer* WidthGuide = WidgetTree->ConstructWidget<USpacer>();
-	WidthGuide->SetSize(FVector2D(420.f, 8.f));
+	WidthGuide->SetSize(FVector2D(296.f, 6.f));
 	Content->AddChildToVerticalBox(WidthGuide);
 
-	UTextBlock* TitleText = AddLabel(WidgetTree, Content, Title, 30, true);
+	UTextBlock* TitleText = AddLabel(WidgetTree, Content, Title, 20, true);
 	TitleText->SetJustification(ETextJustify::Left);
 	UTextBlock* InstructionsText = AddLabel(WidgetTree, Content, Instructions, 16);
 	InstructionsText->SetJustification(ETextJustify::Left);
 	InstructionsText->SetColorAndOpacity(FSlateColor(FLinearColor(0.7f, 0.85f, 1.f, 1.f)));
 
-	ObjectiveText = AddLabel(WidgetTree, Content, TEXT("Preparing challenge..."), 22, true);
+	ObjectiveText = AddLabel(WidgetTree, Content, TEXT("Preparing challenge..."), 16, true);
 	ObjectiveText->SetJustification(ETextJustify::Left);
 	ProgressBar = WidgetTree->ConstructWidget<UProgressBar>();
 	ProgressBar->SetPercent(0.f);
@@ -174,11 +200,19 @@ void UAliveGameHubWidget::BuildGameScreen(const FString& Title, const FString& I
 	UVerticalBoxSlot* ProgressSlot = Content->AddChildToVerticalBox(ProgressBar);
 	ProgressSlot->SetPadding(FMargin(0.f, 12.f));
 
-	TelemetryText = AddLabel(WidgetTree, Content, TEXT("Waiting for sensor..."), 16);
+	TelemetryText = AddLabel(WidgetTree, Content, TEXT("Waiting for sensor..."), 14);
 	TelemetryText->SetJustification(ETextJustify::Left);
-	StateText = AddLabel(WidgetTree, Content, TEXT(""), 17);
+	StateText = AddLabel(WidgetTree, Content, TEXT(""), 14);
 	StateText->SetJustification(ETextJustify::Left);
 	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("M  /  RETURN TO ARCADE"), 14, true);
+	if (TelemetryPlatform.IsValid() && TelemetryPlatform->IsKeyboardSim())
+	{
+		Footer->SetText(FText::FromString(TEXT("M   Arcade      K   Key guide")));
+		ControlsHelp = AddLabel(WidgetTree, Content,
+			TEXT("WASD / Arrows   Tilt\nQ E   Yaw     R   Center\nH   Pulse     G   Skin response\nB   Bio on/off     Hold X   Drop"), 13);
+		ControlsHelp->SetJustification(ETextJustify::Left);
+		ControlsHelp->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	Footer->SetJustification(ETextJustify::Left);
 	Footer->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.8f, 1.f, 1.f)));
 }
@@ -192,10 +226,13 @@ void UAliveGameHubWidget::ResetGameState()
 	StageIndex = 0;
 	Score = 0;
 	CurrentStress = 0.f;
-	bStressDataValid = false;
+	bHelp = false;
 	bGameFinished = false;
 	TelemetryPlatform.Reset();
-	LiveTelemetry.Reset();
+	Runner = {};
+	StepRemainder = 0.;
+	ToolPhase = BombElapsed = 0.f;
+	bNeedYaw = true;
 }
 
 void UAliveGameHubWidget::FindTelemetryPlatform()
@@ -205,8 +242,7 @@ void UAliveGameHubWidget::FindTelemetryPlatform()
 		for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 		{
 			TelemetryPlatform = *It;
-			LiveTelemetry = Cast<AFinalDemoActor>(*It);
-			YawBaseline = It->LastYawDeg;
+			bNeedYaw = true;
 			return;
 		}
 	}
@@ -220,6 +256,9 @@ void UAliveGameHubWidget::EnterGame(EAliveDraftGame NewGame)
 
 	switch (NewGame)
 	{
+	case EAliveDraftGame::Mosslight:
+		BuildGameScreen(TEXT("MOSSLIGHT"), TEXT("Roll right to run. Pitch up to jump, then level to rearm. Collect shards and reach the beacon. GSR boosts shield recovery."));
+		break;
 	case EAliveDraftGame::HeadingGates:
 		BuildGameScreen(TEXT("HEADING GATES"), TEXT("Turn to each yaw heading and hold it steady for one second."));
 		break;
@@ -248,8 +287,26 @@ void UAliveGameHubWidget::ShowMenuAndReset()
 	BuildMenu();
 }
 
+void UAliveGameHubWidget::ToggleHelp()
+{
+	if (ControlsHelp)
+	{
+		bHelp = !bHelp;
+		ControlsHelp->SetVisibility(bHelp ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+}
+
+void UAliveGameHubWidget::StartMosslight()
+{
+	EnterGame(EAliveDraftGame::Mosslight);
+}
+
 void UAliveGameHubWidget::StartBalanceBasin()
 {
+	ResetGameState();
+	ActiveGame = EAliveDraftGame::BalanceBasin;
+	FindTelemetryPlatform();
+	BuildGameScreen(TEXT("BALANCE BASIN"), TEXT("Tilt to bring the ball within 50 cm of center. Hold for five seconds."));
 	if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
 	{
 		Controller->StartBalanceGame();
@@ -292,37 +349,18 @@ FReply UAliveGameHubWidget::NativeOnKeyDown(const FGeometry& MyGeometry, const F
 
 void UAliveGameHubWidget::SetTelemetry(float Roll, float Pitch, float Yaw)
 {
-	FString HeartRate = TEXT("--");
-	FString Conductance = TEXT("--");
-	CurrentStress = 0.f;
-	bStressDataValid = false;
-
-	if (LiveTelemetry.IsValid())
-	{
-		const FAliveBiometricFrame& Frame = LiveTelemetry->LastFrame;
-		if (Frame.bHrValid)
-		{
-			HeartRate = FString::Printf(TEXT("%.0f"), Frame.HrBpm);
-			CurrentStress = FMath::Max(CurrentStress, FMath::Clamp((Frame.HrBpm - 70.f) / 70.f, 0.f, 1.f));
-			bStressDataValid = true;
-		}
-		if (Frame.bGsrValid)
-		{
-			Conductance = FString::Printf(TEXT("%.2f"), Frame.GsrConductance);
-			CurrentStress = FMath::Max(CurrentStress, FMath::Clamp(Frame.GsrConductance, 0.f, 1.f));
-			bStressDataValid = true;
-		}
-	}
-
-	if (TelemetryText)
-	{
-		const FString AdaptiveLoad = bStressDataValid
-			? FString::Printf(TEXT("%.0f%%"), CurrentStress * 100.f)
-			: TEXT("--");
-		TelemetryText->SetText(FText::FromString(FString::Printf(
-			TEXT("ROLL %+.1f   PITCH %+.1f   YAW %+.1f\nHR %s BPM   GSR %s   ADAPTIVE LOAD %s"),
-			Roll, Pitch, Yaw, *HeartRate, *Conductance, *AdaptiveLoad)));
-	}
+	const auto& Input = TelemetryPlatform->Adaptive;
+	const auto& Frame = Input.sample;
+	CurrentStress = Input.load;
+	const FString HR = Frame.hr_valid ? FString::Printf(TEXT("%.0f bpm"), Frame.hr_bpm) : TEXT("--");
+	const FString GSR = Frame.gsr_valid ? FString::Printf(TEXT("%.2f"), Frame.gsr_conductance) : TEXT("--");
+	const FString Load = Input.available ? FString::Printf(TEXT("%.0f%%"), CurrentStress * 100.f)
+		: (Frame.hr_valid && Frame.gsr_valid && !Input.calibration.IsCalibrated() ? TEXT("Baseline") : TEXT("--"));
+	const TCHAR* Source = TelemetryPlatform->IsKeyboardSim() ? TEXT("KEYBOARD SIM")
+		: (TelemetryPlatform->IsA<AFinalDemoActor>() ? TEXT("MQTT") : TEXT("UDP"));
+	TelemetryText->SetText(FText::FromString(FString::Printf(
+		TEXT("%s\nRoll  %+.1f    Pitch  %+.1f\nYaw  %+.1f\nHR  %s    GSR  %s\nAdaptive load   %s"),
+		Source, Roll, Pitch, Yaw, *HR, *GSR, *Load)));
 }
 
 void UAliveGameHubWidget::FinishGame(const FString& Message)
@@ -346,6 +384,7 @@ void UAliveGameHubWidget::FinishGame(const FString& Message)
 void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	PreviewTime += InDeltaTime;
 	if (ActiveGame == EAliveDraftGame::Menu || bGameFinished)
 	{
 		return;
@@ -357,9 +396,11 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	}
 	if (!TelemetryPlatform.IsValid() || !TelemetryPlatform->bInputFresh)
 	{
+		TelemetryText->SetText(FText::FromString(TEXT("INPUT PAUSED   /   No fresh frame")));
+		if (ActiveGame != EAliveDraftGame::TiltRhythm) StageTimeSeconds = 0.f;
 		if (StateText)
 		{
-			StateText->SetText(FText::FromString(TEXT("Sensor unavailable. Waiting for fresh IMU frames...")));
+			StateText->SetText(FText::FromString(TEXT("Check source or release all simulator keys.")));
 		}
 		return;
 	}
@@ -367,11 +408,51 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	const float Roll = TelemetryPlatform->LastRollDeg;
 	const float Pitch = TelemetryPlatform->LastPitchDeg;
 	const float Yaw = TelemetryPlatform->LastYawDeg;
+	if (bNeedYaw)
+	{
+		YawBaseline = Yaw;
+		bNeedYaw = false;
+	}
+	InDeltaTime = FMath::Min(InDeltaTime, 0.1f);
 	GameTimeSeconds += InDeltaTime;
 	SetTelemetry(Roll, Pitch, Yaw);
 
 	switch (ActiveGame)
 	{
+	case EAliveDraftGame::Mosslight:
+	{
+		const auto& Input = TelemetryPlatform->Adaptive;
+		const auto& Base = Input.calibration.GsrBaseline();
+		const bool bValid = Input.sample.gsr_valid && Base.valid;
+		StepRemainder += InDeltaTime;
+		while (StepRemainder >= 0.01)
+		{
+			Runner.Step(Roll, Pitch, Input.sample.gsr_conductance - static_cast<float>(Base.mean), bValid);
+			StepRemainder -= 0.01;
+		}
+		ProgressBar->SetPercent(Runner.x / Runner.Finish);
+		ObjectiveText->SetText(FText::FromString(FString::Printf(TEXT("BEACON   %.0f%%   /   %d shards"),
+			100.f * Runner.x / Runner.Finish, Runner.shards)));
+		StateText->SetText(FText::FromString(FString::Printf(TEXT("HP %d    Shield %.0f%%    Speed %.0f"),
+			Runner.health, Runner.shield * 100.f, FMath::Abs(Runner.vx))));
+		if (Runner.Done())
+		{
+			bGameFinished = true;
+			ObjectiveText->SetText(FText::FromString(Runner.health > 0 ? TEXT("BEACON REACHED") : TEXT("LIGHT LOST   /   M to retry")));
+		}
+		break;
+	}
+	case EAliveDraftGame::BalanceBasin:
+		if (const APawn* Ball = GetOwningPlayerPawn())
+		{
+			const double Radius = FVector::Dist2D(Ball->GetActorLocation(), TelemetryPlatform->GetActorLocation());
+			StageTimeSeconds = Radius <= 50. ? StageTimeSeconds + InDeltaTime : 0.f;
+			ProgressBar->SetPercent(FMath::Min(StageTimeSeconds / 5.f, 1.f));
+			ObjectiveText->SetText(FText::FromString(FString::Printf(TEXT("CENTER   %.1f / 5 s"), StageTimeSeconds)));
+			StateText->SetText(FText::FromString(FString::Printf(TEXT("Distance   %.0f cm"), Radius)));
+			if (StageTimeSeconds >= 5.f) FinishGame(TEXT("Basin balanced."));
+		}
+		break;
 	case EAliveDraftGame::HeadingGates:
 		UpdateHeadingGates(InDeltaTime, Roll, Pitch, Yaw);
 		break;
@@ -391,7 +472,8 @@ void UAliveGameHubWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
 	{
 		Controller->UpdateDraftPreview(
-			static_cast<int32>(ActiveGame), StageIndex, Roll, Pitch, Yaw, Progress);
+			static_cast<int32>(ActiveGame), ActiveGame == EAliveDraftGame::TiltRhythm ? HighlightPad : StageIndex,
+			Roll, Pitch, FMath::UnwindDegrees(Yaw - YawBaseline), Progress);
 	}
 }
 
@@ -412,7 +494,7 @@ void UAliveGameHubWidget::UpdateHeadingGates(float DeltaTime, float Roll, float 
 	const float Error = FMath::Abs(FMath::UnwindDegrees(RelativeYaw - Targets[StageIndex]));
 	StageTimeSeconds = Error <= Tolerance
 		? StageTimeSeconds + DeltaTime
-		: FMath::Max(0.f, StageTimeSeconds - DeltaTime * 0.5f);
+		: 0.f;
 	if (StageTimeSeconds >= 1.f)
 	{
 		StageIndex++;
@@ -434,8 +516,9 @@ void UAliveGameHubWidget::UpdatePrecisionSurgeon(float DeltaTime, float Roll, fl
 	(void)Yaw;
 	const float TargetSpeed = 0.65f + 0.5f * CurrentStress;
 	const float SafeRadius = 4.f - 1.5f * CurrentStress;
-	const float TargetRoll = 5.f * FMath::Sin(GameTimeSeconds * TargetSpeed);
-	const float TargetPitch = 4.f * FMath::Cos(GameTimeSeconds * TargetSpeed * 0.77f);
+	ToolPhase += DeltaTime * TargetSpeed;
+	const float TargetRoll = 5.f * FMath::Sin(ToolPhase);
+	const float TargetPitch = 4.f * FMath::Cos(ToolPhase * 0.77f);
 	const float Error = FVector2D(Roll - TargetRoll, Pitch - TargetPitch).Size();
 	const bool bSafe = Error <= SafeRadius;
 	Progress = bSafe
@@ -485,6 +568,7 @@ void UAliveGameHubWidget::UpdateTiltRhythm(float DeltaTime, float Roll, float Pi
 		StageTimeSeconds = 0.f;
 	}
 
+	HighlightPad = Sequence[FMath::Min(StageIndex, BeatCount - 1)];
 	Progress = FMath::Clamp(static_cast<float>(StageIndex) / BeatCount, 0.f, 1.f);
 	ProgressBar->SetPercent(Progress);
 	ObjectiveText->SetText(FText::FromString(StageIndex < BeatCount
@@ -497,8 +581,9 @@ void UAliveGameHubWidget::UpdateTiltRhythm(float DeltaTime, float Roll, float Pi
 
 void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float Pitch, float Yaw)
 {
-	const float TotalTime = 30.f - 10.f * CurrentStress;
-	const float Remaining = FMath::Max(0.f, TotalTime - GameTimeSeconds);
+	const float TotalTime = 30.f;
+	BombElapsed += DeltaTime * (1.f + 0.5f * CurrentStress);
+	const float Remaining = FMath::Max(0.f, TotalTime - BombElapsed);
 	if (Remaining <= 0.f)
 	{
 		bGameFinished = true;
@@ -538,7 +623,7 @@ void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float P
 
 	StageTimeSeconds = bConditionMet
 		? StageTimeSeconds + DeltaTime
-		: FMath::Max(0.f, StageTimeSeconds - DeltaTime * 0.5f);
+		: 0.f;
 	if (StageTimeSeconds >= RequiredHold)
 	{
 		StageIndex++;

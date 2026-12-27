@@ -26,6 +26,7 @@ public:
 	AFinalDemoActor();
 
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// Defaulted to localhost for testing against sensor_sim/fake_mqtt_biometrics_sender.py
@@ -58,10 +59,11 @@ public:
 	void SendHapticCommand(int32 EventId, int32 Intensity, int32 DurationMs);
 
 private:
-	// Callback targets for the MQTT plugin's C++ delegates. These fire on the
-	// plugin's connection thread, not the game thread, so each hops back to
-	// the game thread (via a weak pointer, in case the actor is torn down in
-	// the meantime) before touching actor state.
+	// Coalesce continuous poses while the game thread is busy.
+	FCriticalSection FrameLock;
+	TOptional<FAliveBiometricFrame> PendingFrame;
+	double ReceivedAt = 0.;
+
 	void HandleConnect(EMQTTConnectReturnCode ReturnCode);
 	void HandleBiometricsMessage(const FMQTTClientMessage& Message);
 

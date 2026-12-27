@@ -14,6 +14,7 @@ class ALIVEGAME_API AAlivePlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	virtual void FlushPressedKeys() override;
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
 
@@ -27,6 +28,8 @@ public:
 	void ShowGameHub();
 
 private:
+	friend class FAliveArcadeTest;
+	void ToggleHelp();
 	void SetBalanceSceneActive(bool bActive);
 	void SetDraftPreview(int32 GameId);
 	AStaticMeshActor* SpawnPreviewMesh(UStaticMesh* Mesh, const FVector& Location,

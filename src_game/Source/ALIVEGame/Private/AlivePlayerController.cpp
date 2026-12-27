@@ -2,6 +2,7 @@
 
 #include "AliveGameHubWidget.h"
 #include "BallPlayerPawn.h"
+#include "ImuVisualizerActor.h"
 #include "TiltPlatformActorBase.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Components/StaticMeshComponent.h"
@@ -16,23 +17,36 @@ void AAlivePlayerController::BeginPlay()
 	ShowGameHub();
 }
 
+void AAlivePlayerController::FlushPressedKeys()
+{
+	Super::FlushPressedKeys();
+	if (GetWorld())
+	{
+		for (TActorIterator<AImuVisualizerActor> It(GetWorld()); It; ++It)
+		{
+			It->ResetControls();
+		}
+	}
+}
+
 void AAlivePlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
 	FInputActionBinding& MenuBinding = InputComponent->BindAction(
 		TEXT("ReturnToHub"), IE_Pressed, this, &AAlivePlayerController::ShowGameHub);
 	MenuBinding.bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::K, IE_Pressed, this, &AAlivePlayerController::ToggleHelp);
+}
+
+void AAlivePlayerController::ToggleHelp()
+{
+	if (GameHub) GameHub->ToggleHelp();
 }
 
 void AAlivePlayerController::StartBalanceGame()
 {
 	SetDraftPreview(0);
 	SetBalanceSceneActive(true);
-	if (GameHub)
-	{
-		GameHub->SetVisibility(ESlateVisibility::Collapsed);
-	}
-
 	SetPause(false);
 	bShowMouseCursor = false;
 	UWidgetBlueprintLibrary::SetInputMode_GameOnly(this);
@@ -44,16 +58,13 @@ void AAlivePlayerController::StartNativeMiniGame(int32 GameId)
 	SetDraftPreview(GameId);
 	SetPause(false);
 	bShowMouseCursor = false;
-	UWidgetBlueprintLibrary::SetInputMode_GameAndUIEx(
-		this, GameHub, EMouseLockMode::DoNotLock, false);
-	if (GameHub)
-	{
-		GameHub->SetKeyboardFocus();
-	}
+	// Keep arrow keys out of Slate navigation during play.
+	UWidgetBlueprintLibrary::SetInputMode_GameOnly(this);
 }
 
 void AAlivePlayerController::ShowGameHub()
 {
+	FlushPressedKeys();
 	SetDraftPreview(0);
 	SetBalanceSceneActive(false);
 	if (!GameHub)
@@ -127,7 +138,7 @@ void AAlivePlayerController::UpdateDraftPreview(
 	}
 	else if (GameId == 3 && ActivePreviewActors.Num() >= 5)
 	{
-		const int32 Highlight = 1 + (Stage % 4);
+		const int32 Highlight = 1 + Stage;
 		for (int32 Index = 1; Index < 5; ++Index)
 		{
 			ActivePreviewActors[Index]->GetStaticMeshComponent()->SetWorldScale3D(
@@ -151,7 +162,7 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 		}
 	}
 	ActivePreviewActors.Reset();
-	if (GameId <= 0 || !GetWorld())
+	if (GameId <= 0 || GameId > 4 || !GetWorld())
 	{
 		return;
 	}
@@ -159,16 +170,16 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 	FVector ViewLocation;
 	FRotator ViewRotation;
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
-	const FVector Forward = ViewRotation.Vector();
+	const FVector Forward = ViewRotation.Vector().GetSafeNormal2D();
 	const FVector Right = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Y);
 	const FVector Up = FVector::UpVector;
-	const FVector Anchor = ViewLocation + Forward * 720.f - Right * 170.f;
+	const FVector Anchor = ViewLocation + ViewRotation.Vector() * 920.f - Right * 125.f;
 
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	SpawnPreviewMesh(Cube, Anchor - Up * 90.f, FRotator::ZeroRotator,
-		FVector(4.5f, 3.2f, 0.12f), FLinearColor(0.025f, 0.06f, 0.1f, 1.f));
+	SpawnPreviewMesh(Cube, Anchor - Up * 36.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+		FVector(3.9f, 3.2f, 0.12f), FLinearColor(0.025f, 0.06f, 0.1f, 1.f));
 
 	switch (GameId)
 	{
@@ -181,16 +192,16 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 			FRotator::ZeroRotator, FVector(0.12f, 0.12f, 1.5f), FLinearColor(0.1f, 0.6f, 1.f, 1.f));
 		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Right * 120.f + Up * 100.f,
 			FRotator::ZeroRotator, FVector(0.12f, 0.12f, 1.5f), FLinearColor(0.1f, 0.6f, 1.f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Up * 245.f,
-			FRotator::ZeroRotator, FVector(1.3f, 0.12f, 0.12f), FLinearColor(0.1f, 0.8f, 1.f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Forward * 130.f + Up * 175.f,
+			FRotator(0.f, ViewRotation.Yaw, 0.f), FVector(0.12f, 2.52f, 0.12f), FLinearColor(0.1f, 0.8f, 1.f, 1.f));
 		break;
 	case 2: // Precision Surgeon: operating tray, safe corridor, and Fab scalpel.
-		SpawnPreviewMesh(Cube, Anchor + Up * 10.f, FRotator::ZeroRotator,
-			FVector(3.6f, 2.3f, 0.18f), FLinearColor(0.05f, 0.22f, 0.24f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor - Right * 130.f + Up * 45.f, FRotator::ZeroRotator,
-			FVector(0.08f, 2.f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Right * 130.f + Up * 45.f, FRotator::ZeroRotator,
-			FVector(0.08f, 2.f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Up * 10.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+			FVector(3.6f, 3.1f, 0.18f), FLinearColor(0.05f, 0.22f, 0.24f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor - Right * 130.f + Up * 22.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+			FVector(2.f, 0.08f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor + Right * 130.f + Up * 22.f, FRotator(0.f, ViewRotation.Yaw, 0.f),
+			FVector(2.f, 0.08f, 0.08f), FLinearColor(0.9f, 0.15f, 0.12f, 1.f));
 		SpawnPreviewMesh(Sphere, Anchor + Up * 55.f, FRotator::ZeroRotator,
 			FVector(0.35f), FLinearColor(0.1f, 0.95f, 0.55f, 1.f));
 		if (UStaticMesh* Scalpel = LoadObject<UStaticMesh>(nullptr,
@@ -200,6 +211,11 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 			const float UniformScale = 90.f / MaxExtent;
 			SpawnPreviewMesh(Scalpel, Anchor - Right * 70.f + Up * 145.f,
 				FRotator(10.f, 20.f, 70.f), FVector(UniformScale), FLinearColor::White, true);
+		}
+		else
+		{
+			SpawnPreviewMesh(Cube, Anchor + Up * 125.f, FRotator::ZeroRotator,
+				FVector(0.12f, 1.6f, 0.08f), FLinearColor::White);
 		}
 		break;
 	case 3: // Tilt Rhythm: four directional pads.
@@ -214,14 +230,14 @@ void AAlivePlayerController::SetDraftPreview(int32 GameId)
 		break;
 	default: // Bomb Defusal: body, dial, and three wires.
 		SpawnPreviewMesh(Cylinder, Anchor + Up * 50.f, FRotator::ZeroRotator,
-			FVector(1.8f, 1.8f, 0.75f), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
-		SpawnPreviewMesh(Cylinder, Anchor + Up * 145.f, FRotator::ZeroRotator,
-			FVector(0.65f, 0.65f, 0.12f), FLinearColor(0.95f, 0.25f, 0.12f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor - Right * 90.f + Up * 165.f, FRotator(0.f, 20.f, 0.f),
+			FVector(2.8f, 2.8f, 1.45f), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
+		SpawnPreviewMesh(Cylinder, Anchor + Up * 130.f, FRotator::ZeroRotator,
+			FVector(0.65f, 0.34f, 0.12f), FLinearColor(0.95f, 0.25f, 0.12f, 1.f));
+		SpawnPreviewMesh(Cube, Anchor - Right * 90.f + Up * 130.f, FRotator(0.f, 20.f, 0.f),
 			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.05f, 0.4f, 1.f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Up * 170.f, FRotator(0.f, -10.f, 0.f),
+		SpawnPreviewMesh(Cube, Anchor + Up * 140.f, FRotator(0.f, -10.f, 0.f),
 			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.95f, 0.15f, 0.1f, 1.f));
-		SpawnPreviewMesh(Cube, Anchor + Right * 90.f + Up * 165.f, FRotator(0.f, 35.f, 0.f),
+		SpawnPreviewMesh(Cube, Anchor + Right * 90.f + Up * 130.f, FRotator(0.f, 35.f, 0.f),
 			FVector(0.05f, 1.2f, 0.04f), FLinearColor(0.1f, 0.9f, 0.3f, 1.f));
 		break;
 	}
@@ -242,6 +258,8 @@ AStaticMeshActor* AAlivePlayerController::SpawnPreviewMesh(UStaticMesh* Mesh, co
 	}
 
 	UStaticMeshComponent* MeshComponent = Actor->GetStaticMeshComponent();
+	Actor->SetActorEnableCollision(false);
+	MeshComponent->SetCollisionProfileName(TEXT("NoCollision"));
 	MeshComponent->SetMobility(EComponentMobility::Movable);
 	MeshComponent->SetStaticMesh(Mesh);
 	MeshComponent->SetWorldScale3D(Scale);

@@ -63,7 +63,7 @@ float BiometricCalibrator::ComputeMotionActivity(const BiometricSample& s, std::
         const float dt_s = static_cast<float>(dt_ms) / 1000.0f;
         const float dr   = (s.imu_roll  - prev_roll_)  / dt_s;
         const float dp   = (s.imu_pitch - prev_pitch_) / dt_s;
-        const float dy   = (s.imu_yaw   - prev_yaw_)   / dt_s;
+        const float dy   = std::remainder(s.imu_yaw - prev_yaw_, 360.f)   / dt_s;
         const float mag  = std::sqrt(dr * dr + dp * dp + dy * dy);
         motion_ema_      = cfg_.motion_ema_alpha * mag + (1.0f - cfg_.motion_ema_alpha) * motion_ema_;
     }
@@ -100,7 +100,7 @@ ZScoreOutput BiometricCalibrator::Ingest(const BiometricSample& sample, std::uin
             if (sample.hr_valid && sample.hr_bpm > 0.0f) {
                 WelfordPush(hr_base_, static_cast<double>(sample.hr_bpm));
             }
-            if (sample.gsr_valid && sample.gsr_conductance > 0.0f) {
+            if (sample.gsr_valid && sample.gsr_conductance >= 0.0f) {
                 WelfordPush(gsr_base_, static_cast<double>(sample.gsr_conductance));
             }
             if (sample.imu_valid) {
@@ -131,7 +131,7 @@ ZScoreOutput BiometricCalibrator::Ingest(const BiometricSample& sample, std::uin
         out.degraded = true;
     }
 
-    if (gsr_base_.valid && sample.gsr_valid && sample.gsr_conductance > 0.0f) {
+    if (gsr_base_.valid && sample.gsr_valid && sample.gsr_conductance >= 0.0f) {
         out.z_gsr     = static_cast<float>((static_cast<double>(sample.gsr_conductance) - gsr_base_.mean) / gsr_base_.stddev);
         weighted_sum += cfg_.weight_gsr * out.z_gsr;
         weight_sum   += cfg_.weight_gsr;

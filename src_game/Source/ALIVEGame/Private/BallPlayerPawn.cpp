@@ -41,6 +41,7 @@ ABallPlayerPawn::ABallPlayerPawn()
 	SpringArm->SetRelativeRotation(FRotator(-52.f, -25.f, 0.f));
 	SpringArm->SetUsingAbsoluteLocation(true);
 	SpringArm->TargetArmLength = CameraHeight;
+	SpringArm->SocketOffset.Y = 185.f;
 	SpringArm->bDoCollisionTest = false;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
@@ -65,8 +66,8 @@ void ABallPlayerPawn::BeginPlay()
 		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 	{
 		UMaterialInstanceDynamic* BallMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		BallMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.03f, 0.55f, 0.95f, 1.f));
-		BallMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.03f, 0.55f, 0.95f, 1.f));
+		BallMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.42f, 0.04f, 1.f));
+		BallMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(1.f, 0.42f, 0.04f, 1.f));
 		BallMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.65f);
 		BallMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.2f);
 		BallMesh->SetMaterial(0, BallMaterial);
@@ -144,6 +145,8 @@ void ABallPlayerPawn::Tick(float DeltaSeconds)
 		BallMesh->SetPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(MaxLinearSpeed));
 	}
 
+	// In keyboard SIM, WASD represents the wearable, never a second force.
+	if (Platform.IsValid() && Platform->IsKeyboardSim()) return;
 	if (FMath::IsNearlyZero(PendingForwardInput) && FMath::IsNearlyZero(PendingRightInput))
 	{
 		return;

@@ -45,6 +45,10 @@ class ALIVEGAME_API AImuVisualizerActor : public ATiltPlatformActorBase
 public:
 	AImuVisualizerActor();
 
+	bool bKeyboard = false;
+	virtual bool IsKeyboardSim() const override { return bKeyboard; }
+	void ResetControls();
+
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -57,6 +61,11 @@ public:
 
 private:
 	void OnSocketDataReceived(const FArrayReaderPtr& ArrayReaderPtr, const FIPv4Endpoint& Endpoint);
+
+	alive::KeyboardDevice Device;
+	double Accumulator = 0.;
+	double PendingReceivedAt = 0.;
+	void TickKeyboard(float DeltaSeconds);
 
 	FSocket* ListenSocket = nullptr;
 	FUdpSocketReceiver* SocketReceiver = nullptr;

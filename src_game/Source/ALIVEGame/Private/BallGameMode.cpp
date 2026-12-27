@@ -3,6 +3,7 @@
 #include "AlivePlayerController.h"
 #include "BallPlayerPawn.h"
 #include "ImuVisualizerActor.h"
+#include "FinalDemoActor.h"
 #include "TiltPlatformActorBase.h"
 #include "Components/LightComponent.h"
 #include "Components/PointLightComponent.h"
@@ -42,7 +43,21 @@ void ABallGameMode::StartPlay()
 			SpawnLocation = It->GetActorLocation() - FVector(0.f, 0.f, 120.f);
 			break;
 		}
-		World->SpawnActor<AImuVisualizerActor>(SpawnLocation, FRotator::ZeroRotator);
+		if (FParse::Param(FCommandLine::Get(), TEXT("AliveMQTT")))
+		{
+			World->SpawnActor<AFinalDemoActor>(SpawnLocation, FRotator::ZeroRotator);
+		}
+		else
+		{
+			// Preserve UDP defaults for actors explicitly placed in other maps.
+			const FTransform Transform(SpawnLocation);
+			if (auto* Device = World->SpawnActorDeferred<AImuVisualizerActor>(
+				AImuVisualizerActor::StaticClass(), Transform))
+			{
+				Device->bKeyboard = !FParse::Param(FCommandLine::Get(), TEXT("AliveUDP"));
+				Device->FinishSpawning(Transform);
+			}
+		}
 	}
 
 	if (!TActorIterator<ADirectionalLight>(World))

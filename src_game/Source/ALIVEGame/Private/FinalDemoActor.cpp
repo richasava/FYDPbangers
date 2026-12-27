@@ -7,7 +7,7 @@
 
 AFinalDemoActor::AFinalDemoActor()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 }
 
 void AFinalDemoActor::BeginPlay()
@@ -93,22 +93,28 @@ void AFinalDemoActor::HandleConnect(EMQTTConnectReturnCode ReturnCode)
 
 void AFinalDemoActor::HandleBiometricsMessage(const FMQTTClientMessage& Message)
 {
-	// Also fires on the connection thread. Decoding is pure/thread-safe, so do
-	// it here and only hop to the game thread to apply the result.
 	FAliveBiometricFrame Frame;
-	if (!AliveProto::DecodeBiometricFrame(Message.Payload, Frame))
+	if (AliveProto::DecodeBiometricFrame(Message.Payload, Frame))
 	{
-		return;
+		FScopeLock Lock(&FrameLock);
+		PendingFrame = Frame;
+		ReceivedAt = FPlatformTime::Seconds();
 	}
+}
 
-	TWeakObjectPtr<AFinalDemoActor> WeakThis(this);
-	AsyncTask(ENamedThreads::GameThread, [WeakThis, Frame]()
+void AFinalDemoActor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	TOptional<FAliveBiometricFrame> Frame;
 	{
-		if (AFinalDemoActor* StrongThis = WeakThis.Get())
+		FScopeLock Lock(&FrameLock);
+		if (FPlatformTime::Seconds() - ReceivedAt <= InputTimeoutSeconds)
 		{
-			StrongThis->ApplyBiometricFrame(Frame);
+			Frame = PendingFrame;
 		}
-	});
+		PendingFrame.Reset();
+	}
+	if (Frame.IsSet()) ApplyBiometricFrame(Frame.GetValue());
 }
 
 void AFinalDemoActor::ApplyConnected(bool bConnected)
@@ -120,9 +126,25 @@ void AFinalDemoActor::ApplyBiometricFrame(const FAliveBiometricFrame& Frame)
 {
 	LastFrame = Frame;
 
-	if (Frame.bImuValid)
+	if (Frame.bImuValid && FMath::IsFinite(Frame.ImuRoll) && FMath::IsFinite(Frame.ImuPitch)
+		&& FMath::IsFinite(Frame.ImuYaw))
 	{
+		alive::BiometricSample Sample;
+		Sample.imu_valid = true;
+		Sample.imu_roll = Frame.ImuRoll;
+		Sample.imu_pitch = Frame.ImuPitch;
+		Sample.imu_yaw = Frame.ImuYaw;
+		Sample.hr_valid = Frame.bHrValid;
+		Sample.gsr_valid = Frame.bGsrValid;
+		Sample.hr_bpm = Frame.HrBpm;
+		Sample.gsr_conductance = Frame.GsrConductance;
+		const double Elapsed = FPlatformTime::Seconds() - AppStartTimeSeconds;
+		Adaptive.Receive(Sample, static_cast<uint32>(Elapsed * 1000.0));
 		ApplyTiltDegrees(Frame.ImuRoll, Frame.ImuPitch, Frame.ImuYaw, Frame.TimestampMs);
+	}
+	else
+	{
+		ClearInput();
 	}
 
 	OnBiometricFrameReceived.Broadcast(Frame);

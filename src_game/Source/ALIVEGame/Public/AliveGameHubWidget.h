@@ -2,10 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Core/AliveRunner.h"
 #include "AliveGameHubWidget.generated.h"
 
-class AFinalDemoActor;
 class ATiltPlatformActorBase;
+class UButton;
 class UBorder;
 class UOverlaySlot;
 class UProgressBar;
@@ -18,7 +19,9 @@ enum class EAliveDraftGame : uint8
 	HeadingGates,
 	PrecisionSurgeon,
 	TiltRhythm,
-	BombDefusal
+	BombDefusal,
+	BalanceBasin,
+	Mosslight
 };
 
 UCLASS()
@@ -28,6 +31,9 @@ class ALIVEGAME_API UAliveGameHubWidget : public UUserWidget
 
 public:
 	void ShowMenuAndReset();
+	void ToggleHelp();
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Cull,
+		FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const override;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -35,6 +41,7 @@ protected:
 	virtual FReply NativeOnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
+	friend class FAliveArcadeTest;
 	UFUNCTION()
 	void StartBalanceBasin();
 
@@ -50,6 +57,19 @@ private:
 	UFUNCTION()
 	void StartBombDefusal();
 
+	UFUNCTION()
+	void StartMosslight();
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UButton>> Cards;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ControlsHelp;
+
+	alive::Runner Runner;
+	double StepRemainder = 0;
+	float PreviewTime = 0;
+	bool bHelp = false;
 	void BuildMenu();
 	void BuildGameScreen(const FString& Title, const FString& Instructions);
 	void EnterGame(EAliveDraftGame NewGame);
@@ -84,7 +104,10 @@ private:
 	TObjectPtr<UProgressBar> ProgressBar;
 
 	TWeakObjectPtr<ATiltPlatformActorBase> TelemetryPlatform;
-	TWeakObjectPtr<AFinalDemoActor> LiveTelemetry;
+	float BombElapsed = 0.f;
+	float ToolPhase = 0.f;
+	int32 HighlightPad = 0;
+	bool bNeedYaw = true;
 	EAliveDraftGame ActiveGame = EAliveDraftGame::Menu;
 	float GameTimeSeconds = 0.f;
 	float StageTimeSeconds = 0.f;
@@ -93,6 +116,5 @@ private:
 	int32 StageIndex = 0;
 	int32 Score = 0;
 	float CurrentStress = 0.f;
-	bool bStressDataValid = false;
 	bool bGameFinished = false;
 };

@@ -3,6 +3,7 @@
 #include "Common/UdpSocketBuilder.h"
 #include "Common/UdpSocketReceiver.h"
 #include "IPAddress.h"
+#include "GameFramework/PlayerController.h"
 #include "SocketSubsystem.h"
 
 AImuVisualizerActor::AImuVisualizerActor()
@@ -13,6 +14,12 @@ AImuVisualizerActor::AImuVisualizerActor()
 void AImuVisualizerActor::BeginPlay()
 {
 	Super::BeginPlay(); // sets AppStartTimeSeconds
+
+	if (bKeyboard)
+	{
+		UE_LOG(LogTemp, Display, TEXT("ALIVE Keyboard SIM ready (no network)"));
+		return;
+	}
 
 	ListenSocket = FUdpSocketBuilder(TEXT("ImuListenSocket"))
 		.AsNonBlocking()
@@ -75,12 +82,18 @@ void AImuVisualizerActor::OnSocketDataReceived(const FArrayReaderPtr& ArrayReade
 
 	FScopeLock Lock(&FrameLock);
 	PendingFrame = Frame;
+	PendingReceivedAt = FPlatformTime::Seconds();
 	bHasPendingFrame = true;
 }
 
 void AImuVisualizerActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bKeyboard)
+	{
+		TickKeyboard(DeltaSeconds);
+		return;
+	}
 
 	FImuFrame Frame;
 	bool bHadFrame = false;
@@ -89,7 +102,8 @@ void AImuVisualizerActor::Tick(float DeltaSeconds)
 		if (bHasPendingFrame)
 		{
 			Frame = PendingFrame;
-			bHadFrame = true;
+			bHadFrame = FPlatformTime::Seconds() - PendingReceivedAt <= InputTimeoutSeconds
+				&& FMath::IsFinite(Frame.RollDeg) && FMath::IsFinite(Frame.PitchDeg) && FMath::IsFinite(Frame.YawDeg);
 			bHasPendingFrame = false;
 		}
 	}
@@ -101,4 +115,55 @@ void AImuVisualizerActor::Tick(float DeltaSeconds)
 
 	ApplyTiltDegrees(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg, Frame.TimestampMs);
 	OnImuFrameReceived.Broadcast(Frame.RollDeg, Frame.PitchDeg, Frame.YawDeg);
+}
+
+void AImuVisualizerActor::ResetControls()
+{
+	if (!bKeyboard) return;
+	Device.Center();
+	Device.armed = false;
+	Accumulator = 0.;
+	ClearInput();
+}
+
+void AImuVisualizerActor::TickKeyboard(float DeltaSeconds)
+{
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!PC) return;
+	const auto Down = [PC](FKey Key) { return PC->IsInputKeyDown(Key); };
+	alive::Controls Keys;
+	const bool Right = Down(EKeys::D) || Down(EKeys::Right);
+	const bool Left = Down(EKeys::A) || Down(EKeys::Left);
+	const bool Up = Down(EKeys::W) || Down(EKeys::Up);
+	const bool Back = Down(EKeys::S) || Down(EKeys::Down);
+	Keys.roll = Right - Left;
+	Keys.pitch = Up - Back;
+	Keys.yaw = Down(EKeys::E) - Down(EKeys::Q);
+	Keys.held = Right || Left || Up || Back || Down(EKeys::E) || Down(EKeys::Q);
+	Keys.center = Down(EKeys::R);
+	Keys.heart = Down(EKeys::H);
+	Keys.skin = Down(EKeys::G);
+	Keys.drop = Down(EKeys::X);
+	if (PC->WasInputKeyJustPressed(EKeys::B)) Device.biometrics = !Device.biometrics;
+
+	// Sample at 100 virtual Hz, but only publish the most recent pose to physics.
+	Accumulator += FMath::Min(DeltaSeconds, 0.1f);
+	bool bPublish = false;
+	while (Accumulator >= 0.01)
+	{
+		Accumulator -= 0.01;
+		bPublish = Device.Step(Keys);
+		if (!bPublish)
+		{
+			ClearInput();
+			continue;
+		}
+		Adaptive.Receive(Device.frame, Device.frame.timestamp_ms);
+	}
+	if (bPublish)
+	{
+		const auto& F = Device.frame;
+		ApplyTiltDegrees(F.imu_roll, F.imu_pitch, F.imu_yaw, F.timestamp_ms);
+		OnImuFrameReceived.Broadcast(F.imu_roll, F.imu_pitch, F.imu_yaw);
+	}
 }

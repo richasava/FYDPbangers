@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Core/AliveInput.h"
 #include "TiltPlatformActorBase.generated.h"
 
 // Shared walkable/collidable tilt platform: mesh, boundary wall ring, and
@@ -60,7 +61,7 @@ public:
 	// which keeps a rolling ball from falling off. Re-applied live in
 	// OnConstruction, same as PlatformScale.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Platform")
-	float BoundaryWallHeight = 250.f;
+	float BoundaryWallHeight = 90.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Platform")
 	float BoundaryWallThickness = 50.f;
@@ -86,9 +87,11 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
 	float LastYawDeg = 0.f;
 
-	// Time between the frame's own timestamp and when the game thread
-	// applied it -- the number to put on a telemetry HUD to verify N1
-	// (motion latency <= 100 ms).
+	alive::AdaptiveInput Adaptive;
+	virtual bool IsKeyboardSim() const { return false; }
+	void ClearInput();
+
+	// Local receipt age only. Sensor latency requires synchronized timestamps.
 	UPROPERTY(BlueprintReadOnly, Category = "ALIVE|Telemetry")
 	float LastFrameAgeMs = 0.f;
 

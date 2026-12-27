@@ -1,7 +1,7 @@
 """
 Phase 4 Simulator & CLI Tests:
   - CLI `--list` and unknown-scenario exit code
-  - All 7 scripted scenarios execute cleanly and pass F1-F8 / N1-N7 checks
+  - All scripted scenarios exercise their virtual checks
   - CSV and JSONL trace export format verification
   - Live `1x` realtime MQTT 3.1.1 streaming (alive/biometrics + alive/biometrics/json
     + inbound alive/haptics QoS 1 -> real STM32 WCL RX) via in-process mock broker

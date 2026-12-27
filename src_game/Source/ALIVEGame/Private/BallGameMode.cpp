@@ -2,7 +2,7 @@
 
 #include "AlivePlayerController.h"
 #include "BallPlayerPawn.h"
-#include "FinalDemoActor.h"
+#include "ImuVisualizerActor.h"
 #include "TiltPlatformActorBase.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
@@ -31,7 +31,7 @@ void ABallGameMode::StartPlay()
 			SpawnLocation = It->GetActorLocation() - FVector(0.f, 0.f, 120.f);
 			break;
 		}
-		World->SpawnActor<AFinalDemoActor>(SpawnLocation, FRotator::ZeroRotator);
+		World->SpawnActor<AImuVisualizerActor>(SpawnLocation, FRotator::ZeroRotator);
 	}
 
 	Super::StartPlay();

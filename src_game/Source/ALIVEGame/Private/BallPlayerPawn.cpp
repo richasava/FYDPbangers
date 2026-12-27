@@ -28,7 +28,6 @@ ABallPlayerPawn::ABallPlayerPawn()
 	BallMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	BallMesh->SetSimulatePhysics(true);
 	BallMesh->BodyInstance.bUseCCD = true;
-	BallMesh->SetMassOverrideInKg(NAME_None, 2.f, true);
 	BallMesh->SetLinearDamping(LinearDamping);
 	BallMesh->SetAngularDamping(AngularDamping);
 
@@ -59,6 +58,7 @@ void ABallPlayerPawn::OnConstruction(const FTransform& Transform)
 void ABallPlayerPawn::BeginPlay()
 {
 	Super::BeginPlay();
+	BallMesh->SetMassOverrideInKg(NAME_None, 2.f, true);
 
 	if (UWorld* World = GetWorld())
 	{

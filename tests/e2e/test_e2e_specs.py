@@ -41,7 +41,7 @@ class TestAliveEndToEndSpecs(unittest.TestCase):
                 self.assertLessEqual(err, 5.0, f"F1 failed at {target_bpm} bpm: got {harness.last_age_frame.hr_bpm:.2f}")
 
     def test_f2_f8_n1_gsr_normalization_and_step_latency(self):
-        """F2, F8, N1: GSR moving-average smoothing, baseline normalization, <=5 s step response."""
+        """F2, F8, N1: GSR moving-average smoothing, baseline normalization, <=1 s step response."""
         plant = SyntheticPlant(seed=21, gsr_noise_std=0.05)
         plant.state.gsr_us = 4.0
         harness = AliveSystemHarness(plant=plant, imu_calib_samples=20, gsr_calib_samples=20)
@@ -49,21 +49,21 @@ class TestAliveEndToEndSpecs(unittest.TestCase):
 
         self.assertIsNotNone(harness.last_age_frame)
         self.assertTrue(harness.last_age_frame.gsr_valid)
-        self.assertAlmostEqual(harness.last_age_frame.gsr_conductance, 1.0, delta=0.06)
+        self.assertAlmostEqual(harness.last_age_frame.gsr_conductance, 0.5, delta=0.03)
 
-        # Inject 2x sympathetic arousal step (4.0 -> 8.0 uS) and measure time to cross 90% (1.9x)
+        # Inject 2x sympathetic arousal step (4.0 -> 8.0 uS) and measure time to cross 90% (normalized 0.95)
         step_t_ms = harness.now_ms
         plant.state.gsr_us = 8.0
         reached_ms = None
-        for _ in range(5000):
+        for _ in range(1000):
             harness.step_1ms()
-            if harness.last_age_frame and harness.last_age_frame.gsr_conductance >= 1.90:
+            if harness.last_age_frame and harness.last_age_frame.gsr_conductance >= 0.95:
                 reached_ms = harness.now_ms - step_t_ms
                 break
 
         self.assertIsNotNone(reached_ms, "GSR did not track arousal step")
-        self.assertLessEqual(reached_ms, 5000, f"N1 GSR latency exceeded 5s: {reached_ms} ms")
-        self.assertAlmostEqual(harness.last_age_frame.gsr_conductance, 2.0, delta=0.1)
+        self.assertLessEqual(reached_ms, 1000, f"N1 GSR latency exceeded 1s: {reached_ms} ms")
+        self.assertAlmostEqual(harness.last_age_frame.gsr_conductance, 1.0, delta=0.05)
 
     def test_f3_imu_roll_pitch_accuracy_and_yaw_drift_control(self):
         """F3: Gravity-referenced roll/pitch within +/-5 deg and short-term relative yaw."""

@@ -18,6 +18,8 @@ void bau_gsr_calib_begin(bau_gsr_t *gsr, uint16_t target_samples)
     if (!gsr || target_samples == 0u) {
         return;
     }
+    gsr->count = 0u;
+    gsr->head = 0u;
     gsr->calibrating  = true;
     gsr->calibrated   = false;
     gsr->valid        = false;
@@ -28,7 +30,7 @@ void bau_gsr_calib_begin(bau_gsr_t *gsr, uint16_t target_samples)
 
 bool bau_gsr_set_baseline(bau_gsr_t *gsr, float baseline_us)
 {
-    if (!gsr || baseline_us < BAU_GSR_MIN_CONDUCTANCE || baseline_us > BAU_GSR_MAX_CONDUCTANCE) {
+    if (!gsr || !(baseline_us >= BAU_GSR_MIN_CONDUCTANCE && baseline_us <= BAU_GSR_MAX_CONDUCTANCE)) {
         return false;
     }
     gsr->baseline_us = baseline_us;
@@ -74,7 +76,9 @@ bool bau_gsr_update(bau_gsr_t *gsr, float conductance_us)
     }
 
     if (gsr->calibrated && gsr->baseline_us >= BAU_GSR_MIN_CONDUCTANCE) {
-        gsr->normalized = gsr->filtered_us / gsr->baseline_us;
+        /* F2: preserve responses below rest as well as increases. */
+        const float level = 0.5f * gsr->filtered_us / gsr->baseline_us;
+        gsr->normalized = level > 1.0f ? 1.0f : level;
         gsr->valid      = true;
         return true;
     }

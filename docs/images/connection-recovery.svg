@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <rect width="1600" height="900" fill="#07111f"/>
+  <text x="90" y="105" fill="#ffffff" font-family="Segoe UI" font-size="54" font-weight="700">Connection recovery review</text>
+  <text x="90" y="155" fill="#8fc7ff" font-family="Segoe UI" font-size="25">STM32 ⇄ ESP32 ⇄ Wi-Fi ⇄ MQTT ⇄ Unreal</text>
+  <g font-family="Segoe UI" text-anchor="middle">
+    <rect x="90" y="255" width="300" height="170" rx="24" fill="#12365a"/><text x="240" y="325" fill="white" font-size="31" font-weight="700">STM32</text><text x="240" y="370" fill="#cce8ff" font-size="21">USART1 interrupt RX</text><text x="240" y="402" fill="#75e6a4" font-size="19">Auto re-arm on errors</text>
+    <rect x="490" y="255" width="300" height="170" rx="24" fill="#12365a"/><text x="640" y="325" fill="white" font-size="31" font-weight="700">ESP32-C6</text><text x="640" y="370" fill="#cce8ff" font-size="21">8 KB UART buffer</text><text x="640" y="402" fill="#75e6a4" font-size="19">Delimiter resync + timeout</text>
+    <rect x="890" y="255" width="300" height="170" rx="24" fill="#12365a"/><text x="1040" y="325" fill="white" font-size="31" font-weight="700">Wi-Fi</text><text x="1040" y="370" fill="#cce8ff" font-size="21">Timed reconnect</text><text x="1040" y="402" fill="#75e6a4" font-size="19">UART capture continues</text>
+    <rect x="1290" y="255" width="220" height="170" rx="24" fill="#12365a"/><text x="1400" y="325" fill="white" font-size="31" font-weight="700">MQTT</text><text x="1400" y="370" fill="#cce8ff" font-size="21">Retry + resubscribe</text><text x="1400" y="402" fill="#75e6a4" font-size="19">Unique client ID</text>
+  </g>
+  <g stroke="#58aef7" stroke-width="8" fill="none"><path d="M390 340H490"/><path d="M790 340H890"/><path d="M1190 340H1290"/></g>
+  <g font-family="Segoe UI"><rect x="90" y="535" width="1420" height="245" rx="28" fill="#0e243d"/><text x="135" y="600" fill="white" font-size="30" font-weight="700">Recovery behavior</text><text x="135" y="655" fill="#cce8ff" font-size="24">• Partial and oversized UART frames are discarded at a safe boundary.</text><text x="135" y="700" fill="#cce8ff" font-size="24">• Wi-Fi and broker outages no longer trap the bridge in infinite retry loops.</text><text x="135" y="745" fill="#cce8ff" font-size="24">• Logs are throttled, credentials move to ignored local files, and counters expose failures.</text></g>
+  <text x="90" y="850" fill="#6f91b2" font-family="Segoe UI" font-size="20">Implementation overview. Physical wire-pull and motor tests remain hardware checks.</text>
+</svg>

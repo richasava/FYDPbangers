@@ -75,7 +75,7 @@ def _build_calm_baseline(seed: int, record_trace: bool):
         max_lat = max(h.motion_latencies_ms) if h.motion_latencies_ms else 9999
         hr_err = abs(f.hr_bpm - h.plant.state.hr_bpm) if (f and f.hr_valid) else 999.0
         checks = [
-            SpecCheck("N6 calibration <= 60s", cal["calibrated"] and cal["elapsed_ms"] <= 60000, f"{cal['elapsed_ms']} ms"),
+            SpecCheck("F4 calibration <= 60s", cal["calibrated"] and cal["elapsed_ms"] <= 60000, f"{cal['elapsed_ms']} ms"),
             SpecCheck("F1 HR accuracy +/-5 bpm", f is not None and f.hr_valid and hr_err <= 5.0, f"err={hr_err:.2f} bpm"),
             SpecCheck("F3 rest roll/pitch +/-5 deg", f is not None and abs(f.imu_roll) <= 5.0 and abs(f.imu_pitch) <= 5.0,
                       f"roll={f.imu_roll:.2f} pitch={f.imu_pitch:.2f}" if f else "no frame"),
@@ -368,12 +368,74 @@ def _build_fps_stall_5hz(seed: int, record_trace: bool):
     return harness, on_tick, evaluate
 
 
+def _build_arcade_stress(seed: int, record_trace: bool):
+    """Rest first, then reverse orientation and burst event requests at 100 Hz."""
+    harness = AliveSystemHarness(plant=SyntheticPlant(seed=seed), channel_seed=seed+1,
+                                 record_trace=record_trace)
+    obs = dict(attempts=0, accepted=0, peak=0., invalid=0, recovered=0, bad=0)
+
+    def on_tick(h: AliveSystemHarness):
+        ms = h.now_ms - 50000
+        if ms < 0:
+            return
+        state = h.plant.state
+        phase = ms % 10000
+        state.gsr_leadoff = 7500 <= phase < 8000
+        if ms % 10:
+            return
+        t = ms / 1000.
+        state.roll_deg = 32 * math.sin(6*t)
+        state.roll_rate_dps = 192 * math.cos(6*t)
+        state.pitch_deg = 20 * math.sin(9*t)
+        state.pitch_rate_dps = 180 * math.cos(9*t)
+        state.yaw_rate_dps = 210 if phase % 500 < 250 else -210
+        state.hr_bpm = 125 if phase < 5000 else 82
+        state.gsr_us = 12 if phase < 5000 else 4
+        if phase < 1000:
+            obs["attempts"] += 1
+            obs["accepted"] += int(h.submit_haptic(an.HapticEvent.IMPACT_HIT, 160, 60, priority=2))
+        f = h.last_age_frame
+        if f:
+            obs["peak"] = max(obs["peak"], abs(f.imu_roll))
+            if not all(map(math.isfinite, (f.imu_roll, f.imu_pitch, f.imu_yaw))) or (
+                    f.gsr_valid and not 0 <= f.gsr_conductance <= 1):
+                obs["bad"] += 1
+            if phase == 7900 and not f.gsr_valid:
+                obs["invalid"] += 1
+            if phase == 8900 and f.gsr_valid:
+                obs["recovered"] += 1
+
+    def evaluate(h: AliveSystemHarness):
+        stats = h.bau.stats
+        peak_latency = max(h.motion_latencies_ms, default=9999)
+        cycles = (h.now_ms - 50000) // 10000
+        checks = [
+            SpecCheck("Exercise full stress cycles", cycles > 0, str(cycles)),
+            SpecCheck("Pose and GSR bounds", not obs["bad"] and obs["peak"] > 20, str(obs)),
+            SpecCheck("Lead-off and recovery", min(obs["invalid"], obs["recovered"]) >= cycles,
+                      f'{obs["invalid"]} invalid, {obs["recovered"]} restored'),
+            SpecCheck("Haptic burst and backpressure", 0 < obs["accepted"] < obs["attempts"]
+                      and bool(h.haptic_rtts_ms), f'{obs["accepted"]}/{obs["attempts"]} accepted'),
+            SpecCheck("Motion latency and queue", peak_latency <= 100 and h.ring.dropped == 0,
+                      f'{peak_latency} ms, {h.ring.dropped} dropped'),
+        ]
+        for channel, period in (("imu_reads", 10), ("ppg_reads", 40), ("gsr_reads", 100)):
+            checks.append(SpecCheck(channel, stats[channel] == h.now_ms // period, str(stats[channel])))
+        return _eval_result("arcade_stress", h, checks, dict(obs, max_latency_ms=peak_latency,
+                            frames=h.age_frames_applied, **{k:v for k,v in stats.items() if k.endswith("_reads")}))
+
+    return harness, on_tick, evaluate
+
+
 SCENARIOS: Dict[str, ScenarioSpec] = {
+    "arcade_stress": ScenarioSpec(
+        "arcade_stress", "5 min rapid reversals, GSR loss and event bursts", 300000, _build_arcade_stress
+    ),
     "calm_baseline": ScenarioSpec(
-        "calm_baseline", "55s resting baseline calibration (N6, F1, F3, F6, N1)", 55000, _build_calm_baseline
+        "calm_baseline", "55s resting baseline calibration (F4, F1, F3, F6, N1)", 55000, _build_calm_baseline
     ),
     "stress_spike": ScenarioSpec(
-        "stress_spike", "105s calibration -> stress ramp -> Panic -> Calm recovery (F5, F6, N6)", 105000, _build_stress_spike
+        "stress_spike", "105s calibration -> stress ramp -> Panic -> Calm recovery (F4, F6)", 105000, _build_stress_spike
     ),
     "jumpscare": ScenarioSpec(
         "jumpscare", "60s baseline + jumpscare haptic preemption, dedup, and arousal spike (F6, F7, N7)", 60000, _build_jumpscare

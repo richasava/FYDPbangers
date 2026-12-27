@@ -20,6 +20,8 @@ static uint32_t          g_gpio_alt      = 0;
 static uint8_t           g_tx_buf[HAL_MOCK_TX_BUF_CAP];
 static size_t            g_tx_len        = 0;
 static uint32_t          g_tx_calls      = 0;
+static uint8_t          *g_uart_rx_ptr   = NULL;
+static uint16_t          g_uart_rx_size  = 0;
 
 static hal_mock_uart_tx_hook_t g_tx_hook = NULL;
 static void                   *g_tx_ctx  = NULL;
@@ -37,6 +39,8 @@ void hal_mock_reset(void)
     g_gpio_alt     = 0;
     g_tx_len       = 0;
     g_tx_calls     = 0;
+    g_uart_rx_ptr  = NULL;
+    g_uart_rx_size = 0;
     g_tx_hook      = NULL;
     g_tx_ctx       = NULL;
 }
@@ -99,6 +103,33 @@ HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart, const uint8_t *pD
         }
     }
     return HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)
+{
+    if (!huart || !pData || Size == 0u || g_uart_init_st != HAL_OK) {
+        return HAL_ERROR;
+    }
+    g_uart_rx_ptr = pData;
+    g_uart_rx_size = Size;
+    return HAL_OK;
+}
+
+void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
+{
+    (void)huart;
+}
+
+void HAL_NVIC_SetPriority(int IRQn, uint32_t PreemptPriority, uint32_t SubPriority)
+{
+    (void)IRQn;
+    (void)PreemptPriority;
+    (void)SubPriority;
+}
+
+void HAL_NVIC_EnableIRQ(int IRQn)
+{
+    (void)IRQn;
 }
 
 uint32_t HAL_GetTick(void) { return g_tick_ms; }

@@ -127,12 +127,17 @@ class TestBauDsp(unittest.TestCase):
         for _ in range(20):
             gsr.update(4.0)
         self.assertTrue(gsr.state["calibrated"] and gsr.state["valid"])
-        self.assertAlmostEqual(gsr.state["normalized"], 1.0, places=4)
-
-        # 2x conductance arousal step over 10-sample MA window -> normalized = 2.0
-        for _ in range(10):
-            gsr.update(8.0)
-        self.assertAlmostEqual(gsr.state["normalized"], 2.0, places=4)
+        self.assertAlmostEqual(gsr.state["normalized"], 0.5, places=4)
+        self.assertFalse(gsr.set_baseline(float("nan")))
+        for value, expected in ((8.0, 1.0), (12.0, 1.0), (2.0, 0.25)):
+            for _ in range(8):
+                gsr.update(value)
+                self.assertTrue(0 <= gsr.state["normalized"] <= 1)
+            self.assertAlmostEqual(gsr.state["normalized"], expected, places=4)
+        gsr.calib_begin(2)
+        gsr.update(5.0)
+        gsr.update(5.0)
+        self.assertAlmostEqual(gsr.state["normalized"], 0.5, places=4)
 
         # Lead-off (0 uS), rail fault (150 uS), and NaN invalidate channel
         for bad in (0.0, 150.0, float("nan")):

@@ -36,6 +36,8 @@ typedef struct {
     uint32_t rx_cobs_err;
     uint32_t rx_pb_err;
     uint32_t rx_overflow;
+    uint32_t rx_uart_err;
+    uint32_t rx_restarts;
 } wcl_stats_t;
 
 /**
@@ -84,6 +86,9 @@ void WCL_RxByte(uint8_t byte);
  * @return true if a command was dequeued into the output parameters.
  */
 bool WCL_PollHapticCommand(uint32_t *event_id, uint32_t *intensity, uint32_t *duration_ms);
+
+/** Route the USART1 interrupt into the WCL-owned HAL handle. */
+void WCL_UART_IRQHandler(void);
 
 /** Copy current TX/RX counters for diagnostics and verification. */
 void WCL_GetStats(wcl_stats_t *out_stats);

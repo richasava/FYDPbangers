@@ -28,6 +28,7 @@ extern USART_TypeDef MOCK_USART2;
 #define GPIOB  (&MOCK_GPIOB)
 #define USART1 (&MOCK_USART1)
 #define USART2 (&MOCK_USART2)
+#define USART1_IRQn 37
 
 #define GPIO_PIN_8   ((uint16_t)0x0100U)
 #define GPIO_PIN_9   ((uint16_t)0x0200U)
@@ -78,6 +79,10 @@ void              HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init
 HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart);
 HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart, const uint8_t *pData,
                                     uint16_t Size, uint32_t Timeout);
+HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size);
+void              HAL_UART_IRQHandler(UART_HandleTypeDef *huart);
+void              HAL_NVIC_SetPriority(int IRQn, uint32_t PreemptPriority, uint32_t SubPriority);
+void              HAL_NVIC_EnableIRQ(int IRQn);
 uint32_t          HAL_GetTick(void);
 void              HAL_Delay(uint32_t Delay);
 

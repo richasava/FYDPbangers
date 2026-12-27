@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 #define BAU_GSR_FS_HZ            10.0f
-#define BAU_GSR_MA_WINDOW        10u      /* 1.0 s moving average @ 10 Hz */
+#define BAU_GSR_MA_WINDOW        8u       /* 0.8 s moving average @ 10 Hz */
 #define BAU_GSR_MIN_CONDUCTANCE  0.05f    /* uS floor; below indicates lead-off */
 #define BAU_GSR_MAX_CONDUCTANCE  100.0f   /* uS ceiling; above indicates rail fault */
 
@@ -34,7 +34,7 @@ typedef struct {
     double   calib_sum;
 
     float    filtered_us;
-    float    normalized;   /* filtered_us / baseline_us (1.0 at rest) */
+    float    normalized;   /* 0.5 at rest, 1.0 at >= twice baseline (F2) */
     bool     valid;
 } bau_gsr_t;
 

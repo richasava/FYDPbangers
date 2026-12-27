@@ -60,7 +60,7 @@
 I2C_HandleTypeDef hi2c1;
 
 UART_HandleTypeDef huart2;  /* USART2: debug output to ST-Link VCP */
-/* USART1 (PA9/PA10 @ 921600) is owned entirely by wcl.c / WCL_Init() */
+/* USART1 (PA9/PA10 @ 115200) is owned entirely by wcl.c / WCL_Init() */
 
 /* USER CODE BEGIN PV */
 
@@ -262,7 +262,7 @@ static int imu_calibrate(uint16_t samples)
         }
         HAL_Delay(5);
     }
-    if (got == 0) return 0;
+    if (got < (samples * 9u) / 10u || got == 0u) return 0;
 
     roll_offset  = roll_sum  / got;
     pitch_offset = pitch_sum / got;
@@ -317,17 +317,10 @@ int main(void)
   printf("\r\n--- ALIVE BAU bring-up ---\r\n");
 
   // Attempt MPU init; retry until it succeeds (handles cold-start I2C issues).
-  uint8_t init_attempts = 0;
   while (mpu_init() != HAL_OK) {
-      init_attempts++;
-      printf("MPU init attempt %d failed, retrying...\r\n", init_attempts);
+      printf("MPU unavailable - check wiring and pullups\r\n");
       i2c_bus_recover();
-      HAL_Delay(100);
-      if (init_attempts > 10) {
-          printf("MPU not found after 10 attempts. Check wiring/pullups.\r\n");
-          // Keep retrying forever rather than entering an Error_Handler deadlock.
-          init_attempts = 0;
-      }
+      HAL_Delay(1000);
   }
   printf("MPU-6050 OK (WHO_AM_I=0x68, gyro PLL clock)\r\n");
 
@@ -341,15 +334,18 @@ int main(void)
       printf("MAX30102 not found - check wiring / 0x57 address\r\n");
   }
 
-  if (WCL_Init()) {
-      printf("WCL OK (protobuf+COBS)\r\n");
-  } else {
-      printf("WCL FAILED - check PA9/PA10\r\n");
+  while (!WCL_Init()) {
+      printf("WCL init failed - retrying\r\n");
+      HAL_Delay(1000);
   }
 
-  // Baseline calibration (F4): capture rest zero-offset before streaming.
-  // ~100 samples * 5 ms = ~0.5 s, well under the N6 60 s ceiling.
-  imu_calibrate(100);
+  // Avoid publishing a valid pose after an interrupted startup calibration.
+  while (!imu_calibrate(100)) {
+      printf("Insufficient rest samples - check sensor and hold still\r\n");
+      i2c_bus_recover();
+      HAL_Delay(1000);
+      (void)mpu_init();
+  }
 
   printf("Streaming calibrated + filtered frames over USART1 -> ESP32\r\n");
   /* USER CODE END 2 */
@@ -359,7 +355,8 @@ int main(void)
   uint32_t consec_failures = 0;
   uint32_t last_tick = HAL_GetTick();
   uint32_t last_tx_error_log = 0;
-  uint32_t stream_frame_count = 0;
+  uint32_t next_sample = last_tick;
+  uint32_t last_fault_log = 0u;
 
   while (1)
   {
@@ -368,17 +365,29 @@ int main(void)
     /* USER CODE BEGIN 3 */
     int16_t ax, ay, az, gx, gy, gz;
 
+    // Include I2C and transmission in the 10 ms budget. Drop missed slots
+    // after a stall instead of sending a burst of back-to-back samples.
+    const uint32_t start = HAL_GetTick();
+    if ((int32_t)(start - next_sample) < 0) {
+        __WFI();
+        continue;
+    }
+    next_sample = start + SAMPLE_PERIOD_MS;
+
     if (!mpu_read_all(&ax, &ay, &az, &gx, &gy, &gz)) {
-        consec_failures++;
-        printf("sensor fault #%lu - reinitialising\r\n",
-               (unsigned long)consec_failures);
+        if (consec_failures++ == 0u || start - last_fault_log >= 1000u) {
+            last_fault_log = start;
+            (void)WCL_SendBiometricFrame(0,0,0,false,0,false,0,false);
+            printf("IMU unavailable - retrying\r\n");
+        }
         i2c_bus_recover();
-        HAL_Delay(5);
-        mpu_init();         // full re-init, not just a wake bit
+        HAL_Delay(10);
+        (void)mpu_init();
         HAL_Delay(5);
         last_tick = HAL_GetTick();
         continue;
     }
+    const bool resumed = consec_failures != 0u;
     consec_failures = 0;
 
     // Elapsed time since last sample (seconds) for gyro integration.
@@ -392,6 +401,12 @@ int main(void)
     mpu_accel_to_tilt(ax, ay, az, &accel_roll, &accel_pitch);
     accel_roll  -= roll_offset;
     accel_pitch -= pitch_offset;
+
+    if (resumed) {
+        // Old tilt is stale. Preserve the original rest calibration.
+        roll_filt = accel_roll;
+        pitch_filt = accel_pitch;
+    }
 
     // 2. Gyro: bias-corrected angular rates (deg/s)
     float gyro_roll_rate  = (gx / GYRO_LSB_PER_DPS) - gx_bias;
@@ -423,13 +438,6 @@ int main(void)
         }
     }
 
-    // Throttled debug mirror. Per-frame printing at 100 Hz can stall sampling.
-    stream_frame_count++;
-    if ((stream_frame_count % 100u) == 0u) {
-        printf("roll=%6.1f  pitch=%6.1f  yaw=%6.1f\r\n", roll_filt, pitch_filt, yaw_filt);
-    }
-
-    HAL_Delay(SAMPLE_PERIOD_MS);
   }
   /* USER CODE END 3 */
 }

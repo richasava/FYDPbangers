@@ -124,7 +124,8 @@ static void maintainMqtt() {
   next_mqtt_attempt_ms = now + MQTT_RETRY_MS;
   if (mqtt.connect(mqtt_client_id)) {
     if (!mqtt.subscribe(TOPIC_HAPTICS, 1)) {
-      Serial.println("MQTT connected; haptic subscribe failed");
+      mqtt.disconnect();
+      Serial.println("Haptic subscribe failed, retrying MQTT");
     } else {
       Serial.println("MQTT connected");
     }
@@ -179,14 +180,35 @@ static void handleFrame(const uint8_t* cobs, size_t len) {
 
 static void pumpUart() {
   const uint32_t now = millis();
-  if ((rx_len > 0 || rx_dropping)
+  if ((rx_len > 0)
       && (uint32_t)(now - last_uart_byte_ms) > UART_FRAME_TIMEOUT_MS) {
     rx_len = 0;
-    rx_dropping = false;
+    rx_dropping = true;
+    last_uart_byte_ms = now;
     frame_timeouts++;
   }
 
-  while (STM32_UART.available()) {
+  // A synchronous broker reconnect can leave old samples in the UART FIFO.
+  // Never replay that backlog to the game as if it were fresh motion.
+  static uint32_t last_poll_ms = 0;
+  const bool stalled = (uint32_t)(now - last_poll_ms) >= 100u;
+  last_poll_ms = now;
+  int pending = STM32_UART.available();
+  if (stalled && pending > 0) {
+    rx_len = 0;
+    rx_dropping = true;
+    while (pending-- > 0) {
+      const int b = STM32_UART.read();
+      if (b < 0) break;
+      total_bytes++;
+      if (b == 0) mqtt_drops++;
+      rx_dropping = b != 0;
+    }
+    last_uart_byte_ms = millis();
+    return;
+  }
+  // Limit each pass to the snapshot so continuous input cannot starve MQTT.
+  while (pending-- > 0) {
     const uint8_t byte_value = STM32_UART.read();
     total_bytes++;
     last_uart_byte_ms = millis();

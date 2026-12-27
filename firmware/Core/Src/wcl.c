@@ -3,7 +3,7 @@
   * @file    wcl.c
   * @brief   Wireless Communication Layer - BAU (STM32) side.
   *
-  * Owns USART1 (PA9 TX / PA10 RX @ 921600 baud).
+  * Owns USART1 (PA9 TX / PA10 RX @ 115200 baud).
   * Encodes BiometricFrame as protobuf (nanopb), COBS-frames it, transmits to ESP32.
   * ESP32 decodes and republishes over MQTT to the host broker.
   *
@@ -155,7 +155,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
     uart_rx_armed = false;
     rx_cobs_len = 0u;
-    rx_dropping = false;
+    rx_dropping = true;  /* Discard the damaged suffix through the next delimiter. */
     wcl_stats.rx_uart_err++;
     (void)wcl_uart_arm_rx();
 }

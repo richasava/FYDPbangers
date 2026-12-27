@@ -7,6 +7,7 @@
 class UStaticMeshComponent;
 class USpringArmComponent;
 class UCameraComponent;
+class ATiltPlatformActorBase;
 
 // Player-controlled physics ball: BallMesh is the root, simulates physics,
 // and is pushed around with AddForce from WASD/left-stick input, read along
@@ -22,9 +23,13 @@ class ALIVEGAME_API ABallPlayerPawn : public APawn
 public:
 	ABallPlayerPawn();
 
+	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+
+	UFUNCTION(BlueprintCallable, Category = "ALIVE|Ball")
+	void ResetBall();
 
 	UPROPERTY(VisibleAnywhere, Category = "ALIVE|Ball")
 	TObjectPtr<UStaticMeshComponent> BallMesh;
@@ -37,17 +42,27 @@ public:
 
 	// Uniform scale on the sphere mesh (1.0 = engine default ~100cm diameter).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball")
-	float BallScale = 1.f;
+	float BallScale = 0.35f;
 
 	// Acceleration (cm/s^2, mass-independent) applied along the input
 	// direction each tick. ~2-3x gravity (980 cm/s^2) is a reasonable
 	// starting point; tune from the Details panel while playing.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball")
-	float RollForce = 2000.f;
+	float RollForce = 700.f;
 
-	// How high above the platform the bird's-eye camera sits.
+	// Caps runaway speed after a wall collision or sudden platform movement.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball", meta = (ClampMin = "100.0"))
+	float MaxLinearSpeed = 700.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball", meta = (ClampMin = "0.0"))
+	float LinearDamping = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball", meta = (ClampMin = "0.0"))
+	float AngularDamping = 0.5f;
+
+	// Distance from the basin center for the elevated third-person camera.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball")
-	float CameraHeight = 1500.f;
+	float CameraHeight = 1830.f;
 
 	// Safety net: if the ball ends up this far below its spawn height (e.g.
 	// it got past the boundary wall), it's teleported back to spawn with
@@ -71,4 +86,5 @@ private:
 	float PendingRightInput = 0.f;
 	FVector SpawnLocation = FVector::ZeroVector;
 	float TimeSinceBeginPlay = 0.f;
+	TWeakObjectPtr<ATiltPlatformActorBase> Platform;
 };

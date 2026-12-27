@@ -5,6 +5,8 @@
 #include "Camera/CameraComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "TiltPlatformActorBase.h"
 
 ABallPlayerPawn::ABallPlayerPawn()
@@ -27,49 +29,77 @@ ABallPlayerPawn::ABallPlayerPawn()
 	BallMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	BallMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	BallMesh->SetSimulatePhysics(true);
-	BallMesh->BodyInstance.bUseCCD = true; // fast-rolling ball shouldn't tunnel through the platform
-	// Damping bleeds off runaway speed/spin instead of letting it build up
-	// across collisions -- without this the ball tends to skid and bounce
-	// off the platform/walls rather than settle into a roll.
-	BallMesh->SetLinearDamping(0.5f);
-	BallMesh->SetAngularDamping(0.3f);
+	BallMesh->BodyInstance.bUseCCD = true;
+	BallMesh->SetLinearDamping(LinearDamping);
+	BallMesh->SetAngularDamping(AngularDamping);
 
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
 	SpringArm->SetupAttachment(RootComponent);
-	// Bird's-eye view fixed on the platform, not the ball: absolute rotation
-	// so it doesn't inherit the ball's own tumbling rotation as it rolls,
-	// and absolute location (set once BeginPlay finds the platform) so it
-	// doesn't chase the ball around either.
+	// Elevated third-person view of the full basin. Absolute rotation prevents
+	// the camera from inheriting the physics ball's spin.
 	SpringArm->SetUsingAbsoluteRotation(true);
-	SpringArm->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
+	SpringArm->SetRelativeRotation(FRotator(-52.f, -25.f, 0.f));
 	SpringArm->SetUsingAbsoluteLocation(true);
 	SpringArm->TargetArmLength = CameraHeight;
+	SpringArm->SocketOffset.Y = 268.f;
 	SpringArm->bDoCollisionTest = false;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(SpringArm, USpringArmComponent::SocketName);
+	Camera->SetFieldOfView(65.f);
+}
+
+void ABallPlayerPawn::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	BallMesh->SetWorldScale3D(FVector(BallScale));
+	BallMesh->SetLinearDamping(LinearDamping);
+	BallMesh->SetAngularDamping(AngularDamping);
 }
 
 void ABallPlayerPawn::BeginPlay()
 {
 	Super::BeginPlay();
+	BallMesh->SetMassOverrideInKg(NAME_None, 2.f, true);
 
-	// Works with whichever tilt-platform subclass is actually in the level --
-	// AImuVisualizerActor (UDP) or AFinalDemoActor (MQTT) -- without needing
-	// to know which one it is.
+	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	{
+		UMaterialInstanceDynamic* BallMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		BallMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.42f, 0.04f, 1.f));
+		BallMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(1.f, 0.42f, 0.04f, 1.f));
+		BallMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.65f);
+		BallMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.2f);
+		BallMesh->SetMaterial(0, BallMaterial);
+	}
+
 	if (UWorld* World = GetWorld())
 	{
 		for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 		{
-			SpringArm->SetWorldLocation(It->GetActorLocation());
+			Platform = *It;
+			SpringArm->SetWorldLocation(It->GetActorLocation() + FVector(0.f, 0.f, 28.f));
 			break;
 		}
 	}
 
-	// Wherever GameMode/PlayerStart actually placed the ball -- the fall-off
-	// safety net teleports back here rather than tracking the platform
-	// itself, so it still works if the platform's own position changes.
 	SpawnLocation = GetActorLocation();
+	ResetBall();
+}
+
+void ABallPlayerPawn::ResetBall()
+{
+	if (Platform.IsValid())
+	{
+		const float BallRadius = BallMesh->Bounds.SphereRadius;
+		// Begin outside the goal so a stationary device cannot win by itself.
+		SpawnLocation = Platform->GetSafeBallSpawnLocation(BallRadius)
+			+ FVector::RightVector * (ATiltPlatformActorBase::GoalRadiusCm + 55.f);
+	}
+
+	BallMesh->SetWorldLocation(SpawnLocation, false, nullptr, ETeleportType::TeleportPhysics);
+	BallMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 }
 
 void ABallPlayerPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -107,12 +137,18 @@ void ABallPlayerPawn::Tick(float DeltaSeconds)
 	if (TimeSinceBeginPlay > FallResetGracePeriod
 		&& BallMesh->GetComponentLocation().Z < SpawnLocation.Z - FallResetThreshold)
 	{
-		BallMesh->SetWorldLocation(SpawnLocation, false, nullptr, ETeleportType::TeleportPhysics);
-		BallMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
-		BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		ResetBall();
 		return;
 	}
 
+	const FVector Velocity = BallMesh->GetPhysicsLinearVelocity();
+	if (Velocity.SizeSquared() > FMath::Square(MaxLinearSpeed))
+	{
+		BallMesh->SetPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(MaxLinearSpeed));
+	}
+
+	// In keyboard SIM, WASD represents the wearable, never a second force.
+	if (Platform.IsValid() && Platform->IsKeyboardSim()) return;
 	if (FMath::IsNearlyZero(PendingForwardInput) && FMath::IsNearlyZero(PendingRightInput))
 	{
 		return;

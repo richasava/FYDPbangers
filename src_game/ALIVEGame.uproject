@@ -1,16 +1,24 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.7",
+	"EngineAssociation": "5.9",
 	"Category": "",
 	"Description": "",
 	"Modules": [
 		{
 			"Name": "ALIVEGame",
 			"Type": "Runtime",
-			"LoadingPhase": "Default"
+			"LoadingPhase": "Default",
+			"AdditionalDependencies": [
+				"Engine",
+				"MQTTCore"
+			]
 		}
 	],
 	"Plugins": [
+		{
+			"Name": "AndroidFileServer",
+			"Enabled": false
+		},
 		{
 			"Name": "ModelingToolsEditorMode",
 			"Enabled": true,
@@ -37,6 +45,10 @@
 		{
 			"Name": "AIAssistant",
 			"Enabled": true
+		},
+		{
+			"Name": "Fab",
+			"Enabled": false
 		},
 		{
 			"Name": "USDMultiUser",

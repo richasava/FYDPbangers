@@ -7,7 +7,7 @@
 
 AFinalDemoActor::AFinalDemoActor()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 }
 
 void AFinalDemoActor::BeginPlay()
@@ -22,117 +22,127 @@ void AFinalDemoActor::BeginPlay()
 		return;
 	}
 
-	MqttClient->OnConnect().AddUObject(this, &AFinalDemoActor::HandleConnect);
-	MqttClient->Connect();
+	// One handler for the actor lifetime. Resubscribing must not stack callbacks.
+	MqttClient->OnMessage().AddUObject(this, &AFinalDemoActor::HandleBiometricsMessage);
+	MaintainLink(FPlatformTime::Seconds());
 }
 
 void AFinalDemoActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	++Session;
 	if (MqttClient.IsValid())
 	{
+		MqttClient->OnMessage().RemoveAll(this);
 		MqttClient->Disconnect();
 		MqttClient.Reset();
 	}
-
 	Super::EndPlay(EndPlayReason);
 }
 
-void AFinalDemoActor::HandleConnect(EMQTTConnectReturnCode ReturnCode)
+void AFinalDemoActor::MaintainLink(double Now)
 {
-	// Fires on the MQTT plugin's connection thread; hop to the game thread
-	// before touching actor state.
-	const bool bAccepted = (ReturnCode == EMQTTConnectReturnCode::Accepted);
-	TWeakObjectPtr<AFinalDemoActor> WeakThis(this);
-
-	AsyncTask(ENamedThreads::GameThread, [WeakThis, bAccepted]()
+	if (!MqttClient.IsValid()) return;
+	if (!MqttClient->IsConnected())
 	{
-		AFinalDemoActor* StrongThis = WeakThis.Get();
-		if (!StrongThis)
+		if (bIsConnected)
 		{
-			return;
+			++Session;
+			bIsConnected = bSubscribed = false;
+			NextSubscribe = 0.;
+			ClearInput();
+			FScopeLock Lock(&FrameLock);
+			PendingFrame.Reset();
 		}
-
-		StrongThis->ApplyConnected(bAccepted);
-
-		if (!bAccepted)
+		if (Now >= NextConnect)
 		{
-			UE_LOG(LogTemp, Error, TEXT("AFinalDemoActor: MQTT connect rejected"));
-			return;
+			NextConnect = Now + 3.;
+			MqttClient->Connect();
 		}
-
-		if (StrongThis->MqttClient.IsValid())
+		return;
+	}
+	bIsConnected = true;
+	if (bSubscribed || Now < NextSubscribe) return;
+	NextSubscribe = Now + 5.;
+	const TWeakObjectPtr<AFinalDemoActor> Weak(this);
+	MqttClient->Subscribe({MakeTuple(BiometricsTopic, EMQTTQualityOfService::Once)})
+		.Next([Weak, Id=Session](const TArray<FMQTTSubscribeResult>& Results)
 		{
-			// See AliveBiometricsActor::HandleConnect for why this doesn't use
-			// IMQTTClient's templated Subscribe(Topic, Callable, QoS) overload
-			// (its .Next() continuation captures by reference off a parameter
-			// that's already dangling by the time it runs).
-			StrongThis->MqttClient->Subscribe({MakeTuple(StrongThis->BiometricsTopic, EMQTTQualityOfService::Once)})
-				.Next([WeakThis](const TArray<FMQTTSubscribeResult>& Results)
+			const bool OK = Results.Num() == 1 && Results[0].Subscription.IsValid()
+				&& Results[0].ReturnCode != EMQTTSubscribeReturnCode::Failure;
+			AsyncTask(ENamedThreads::GameThread,[Weak, Id, OK]()
+			{
+				if (auto* Self = Weak.Get(); Self && Self->Session == Id && OK)
 				{
-					AFinalDemoActor* Self = WeakThis.Get();
-					if (!Self || Results.Num() == 0 || !Results[0].Subscription.IsValid())
-					{
-						return;
-					}
-
-					Results[0].Subscription->OnSubscriptionMessage().AddLambda(
-						[WeakThis](const FMQTTClientMessage& Message)
-						{
-							if (AFinalDemoActor* Inner = WeakThis.Get())
-							{
-								Inner->HandleBiometricsMessage(Message);
-							}
-						});
-				});
-		}
-
-		UE_LOG(LogTemp, Log, TEXT("AFinalDemoActor: connected to %s:%d, subscribed to %s"),
-			*StrongThis->BrokerHost, StrongThis->BrokerPort, *StrongThis->BiometricsTopic);
-	});
+					Self->bSubscribed = true;
+					UE_LOG(LogTemp, Display, TEXT("ALIVE subscribed to %s"), *Self->BiometricsTopic);
+				}
+			});
+		});
 }
 
 void AFinalDemoActor::HandleBiometricsMessage(const FMQTTClientMessage& Message)
 {
-	// Also fires on the connection thread. Decoding is pure/thread-safe, so do
-	// it here and only hop to the game thread to apply the result.
+	if (Message.bRetain || !Message.Topic.Equals(BiometricsTopic, ESearchCase::CaseSensitive)) return;
 	FAliveBiometricFrame Frame;
-	if (!AliveProto::DecodeBiometricFrame(Message.Payload, Frame))
+	if (AliveProto::DecodeBiometricFrame(Message.Payload, Frame))
 	{
-		return;
+		FScopeLock Lock(&FrameLock);
+		if (Order.Accept(uint32(Frame.Seq), FPlatformTime::Seconds(), InputTimeoutSeconds)) PendingFrame = Frame;
 	}
-
-	TWeakObjectPtr<AFinalDemoActor> WeakThis(this);
-	AsyncTask(ENamedThreads::GameThread, [WeakThis, Frame]()
-	{
-		if (AFinalDemoActor* StrongThis = WeakThis.Get())
-		{
-			StrongThis->ApplyBiometricFrame(Frame);
-		}
-	});
 }
 
-void AFinalDemoActor::ApplyConnected(bool bConnected)
+void AFinalDemoActor::Tick(float DeltaSeconds)
 {
-	bIsConnected = bConnected;
+	Super::Tick(DeltaSeconds);
+	const double Now = FPlatformTime::Seconds();
+	MaintainLink(Now);
+	TOptional<FAliveBiometricFrame> Frame;
+	{
+		FScopeLock Lock(&FrameLock);
+		if (bIsConnected && Now - Order.received <= InputTimeoutSeconds)
+		{
+			Frame = PendingFrame;
+		}
+		PendingFrame.Reset();
+	}
+	if (Frame.IsSet()) ApplyBiometricFrame(Frame.GetValue());
 }
 
 void AFinalDemoActor::ApplyBiometricFrame(const FAliveBiometricFrame& Frame)
 {
 	LastFrame = Frame;
 
-	if (Frame.bImuValid)
+	LastFrame.bImuValid &= alive::ValidPose(Frame.ImuRoll, Frame.ImuPitch, Frame.ImuYaw);
+	if (LastFrame.bImuValid)
 	{
-		ApplyTiltDegrees(Frame.ImuRoll, Frame.ImuPitch, Frame.ImuYaw, Frame.TimestampMs);
+		alive::BiometricSample Sample;
+		Sample.imu_valid = true;
+		Sample.imu_roll = Frame.ImuRoll;
+		Sample.imu_pitch = Frame.ImuPitch;
+		Sample.imu_yaw = std::remainder(Frame.ImuYaw, 360.f);
+		Sample.hr_valid = Frame.bHrValid;
+		Sample.gsr_valid = Frame.bGsrValid;
+		Sample.hr_bpm = Frame.HrBpm;
+		Sample.gsr_conductance = Frame.GsrConductance;
+		const double Elapsed = FPlatformTime::Seconds() - AppStartTimeSeconds;
+		Adaptive.Receive(Sample, static_cast<uint32>(Elapsed * 1000.0));
+		LastFrame.bHrValid = Adaptive.sample.hr_valid;
+		LastFrame.bGsrValid = Adaptive.sample.gsr_valid;
+		ApplyTiltDegrees(Frame.ImuRoll, Frame.ImuPitch, Sample.imu_yaw, Frame.TimestampMs);
+	}
+	else
+	{
+		ClearInput();
 	}
 
-	OnBiometricFrameReceived.Broadcast(Frame);
+	OnBiometricFrameReceived.Broadcast(LastFrame);
 }
 
 void AFinalDemoActor::SendHapticCommand(int32 EventId, int32 Intensity, int32 DurationMs)
 {
-	if (!MqttClient.IsValid() || !bIsConnected)
+	if (!MqttClient.IsValid() || !MqttClient->IsConnected() || !bInputFresh)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("AFinalDemoActor: SendHapticCommand called while not connected"));
+		// A stale link must not queue haptics for later delivery.
 		return;
 	}
 

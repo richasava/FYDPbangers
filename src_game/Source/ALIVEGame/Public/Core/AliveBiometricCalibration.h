@@ -37,8 +37,8 @@ struct ZScoreOutput {
 };
 
 struct CalibrationConfig {
-    std::uint32_t target_duration_ms = 45000;  /* 45 s baseline window (<= 60 s N6) */
-    std::uint32_t max_duration_ms    = 60000;  /* hard N6 ceiling */
+    std::uint32_t target_duration_ms = 45000;  /* 45 s baseline window (<= 60 s F4) */
+    std::uint32_t max_duration_ms    = 60000;  /* hard F4 ceiling */
     float         weight_hr          = 0.5f;
     float         weight_gsr         = 0.3f;
     float         weight_motion      = 0.2f;
@@ -49,7 +49,7 @@ struct CalibrationConfig {
 };
 
 /**
- * 45 s baseline calibration (N6 <= 60 s) + per-channel Z-score computation:
+ * 45 s baseline calibration (F4 <= 60 s) + per-channel Z-score computation:
  *   Zcomposite = 0.5 * Z_HR + 0.3 * Z_GSR + 0.2 * Z_Motion
  */
 class BiometricCalibrator {

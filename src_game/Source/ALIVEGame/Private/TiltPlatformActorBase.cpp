@@ -4,10 +4,12 @@
 #include "UObject/ConstructorHelpers.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 
 ATiltPlatformActorBase::ATiltPlatformActorBase()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -35,6 +37,15 @@ ATiltPlatformActorBase::ATiltPlatformActorBase()
 	WallAnchor->SetRelativeScale3D(FVector(1.f, 1.f, 1.f));
 	WallAnchor->SetRelativeLocation(FVector::ZeroVector);
 	WallAnchor->SetRelativeRotation(FRotator::ZeroRotator);
+
+	// The unscaled anchor follows the tilt without stretching the target.
+	GoalDisc = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CenterGoal"));
+	GoalDisc->SetupAttachment(WallAnchor);
+	GoalDisc->SetMobility(EComponentMobility::Movable);
+	GoalDisc->SetCollisionProfileName(TEXT("NoCollision"));
+	GoalDisc->SetGenerateOverlapEvents(false);
+	GoalDisc->SetCastShadow(false);
+	if (CylinderMeshAsset.Succeeded()) GoalDisc->SetStaticMesh(CylinderMeshAsset.Object);
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMeshAsset(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	for (int32 i = 0; i < NumBoundaryWallSegments; ++i)
@@ -69,7 +80,89 @@ void ATiltPlatformActorBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	Adaptive.Reset(IsKeyboardSim());
 	AppStartTimeSeconds = FPlatformTime::Seconds();
+	LastInputTimeSeconds = -1.0;
+
+	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	{
+		UMaterialInstanceDynamic* BasinMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		BasinMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.006f, 0.012f, 0.048f, 1.f));
+		BasinMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.006f, 0.012f, 0.048f, 1.f));
+		BasinMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.2f);
+		BasinMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.35f);
+		VisualMesh->SetMaterial(0, BasinMaterial);
+
+		UMaterialInstanceDynamic* GoalMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		const FLinearColor Mint(0.02f, 0.6f, 0.29f);
+		GoalMaterial->SetVectorParameterValue(TEXT("Color"), Mint);
+		GoalMaterial->SetVectorParameterValue(TEXT("BaseColor"), Mint);
+		GoalDisc->SetMaterial(0, GoalMaterial);
+
+		UMaterialInstanceDynamic* RimMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		RimMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.13f, 0.05f, 0.48f, 1.f));
+		RimMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.13f, 0.05f, 0.48f, 1.f));
+		RimMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.45f);
+		RimMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.25f);
+		for (UStaticMeshComponent* Wall : BoundaryWalls)
+		{
+			if (Wall)
+			{
+				Wall->SetMaterial(0, RimMaterial);
+			}
+		}
+	}
+}
+
+void ATiltPlatformActorBase::ClearInput()
+{
+	LastInputTimeSeconds = -1.0;
+	bInputFresh = false;
+	LastRollDeg = LastPitchDeg = LastYawDeg = 0.f;
+	TargetPlatformRotation = FRotator::ZeroRotator;
+	Adaptive.Invalidate();
+	RecenterYaw();
+}
+
+void ATiltPlatformActorBase::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	const double NowSeconds = FPlatformTime::Seconds();
+	if (LastInputTimeSeconds >= 0.0)
+	{
+		const double FrameAgeSeconds = NowSeconds - LastInputTimeSeconds;
+		LastFrameAgeMs = static_cast<float>(FrameAgeSeconds * 1000.0);
+		bInputFresh = FrameAgeSeconds <= InputTimeoutSeconds;
+		if (!bInputFresh)
+		{
+			TargetPlatformRotation = FRotator::ZeroRotator;
+			Adaptive.Invalidate();
+		}
+	}
+	else
+	{
+		bInputFresh = false;
+	}
+
+	if (bApplyRotationToMesh)
+	{
+		const FRotator Smoothed = FMath::RInterpTo(
+			VisualMesh->GetRelativeRotation(), TargetPlatformRotation, DeltaSeconds, TiltInterpSpeed);
+		VisualMesh->SetRelativeRotation(Smoothed);
+	}
+}
+
+FVector ATiltPlatformActorBase::GetSafeBallSpawnLocation(float BallRadius, float Clearance) const
+{
+	const FBoxSphereBounds Bounds = VisualMesh->Bounds;
+	return FVector(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z + Bounds.BoxExtent.Z + BallRadius + Clearance);
+}
+
+void ATiltPlatformActorBase::RecenterYaw()
+{
+	bHasYawCenter = false;
 }
 
 void ATiltPlatformActorBase::UpdateBoundaryWalls()
@@ -86,6 +179,10 @@ void ATiltPlatformActorBase::UpdateBoundaryWalls()
 	const FBoxSphereBounds LocalBounds = VisualMesh->GetStaticMesh()->GetBounds();
 	const float ActualRadius = LocalBounds.BoxExtent.X * PlatformScale.X;
 	const float TopSurfaceZ = (LocalBounds.Origin.Z + LocalBounds.BoxExtent.Z) * PlatformScale.Z;
+
+	const float GoalScale = GoalRadiusCm / LocalBounds.BoxExtent.X;
+	GoalDisc->SetRelativeScale3D(FVector(GoalScale, GoalScale, 0.004f));
+	GoalDisc->SetRelativeLocation(FVector(0, 0, TopSurfaceZ + 0.25f));
 
 	// Extend the wall down into the disc rather than starting exactly at the
 	// computed surface, so a small mismatch in that estimate still can't
@@ -158,14 +255,26 @@ void ATiltPlatformActorBase::ApplyTiltDegrees(float RollDeg, float PitchDeg, flo
 	LastPitchDeg = PitchDeg;
 	LastYawDeg = YawDeg;
 	FramesReceived++;
+	LastInputTimeSeconds = FPlatformTime::Seconds();
+	LastFrameAgeMs = 0.f;
+	bInputFresh = true;
+	(void)FrameTimestampMs;
 
-	const double NowMs = (FPlatformTime::Seconds() - AppStartTimeSeconds) * 1000.0;
-	LastFrameAgeMs = static_cast<float>(NowMs - static_cast<double>(FrameTimestampMs));
-
-	if (bApplyRotationToMesh)
+	if (!bHasYawCenter)
 	{
-		// Roll -> X (forward axis), Pitch -> Y, Yaw -> Z, matching the
-		// firmware's roll/pitch/yaw convention from design doc Section 3.1.5.
-		VisualMesh->SetRelativeRotation(FRotator(PitchDeg, YawDeg, RollDeg));
+		YawCenterDegrees = YawDeg;
+		bHasYawCenter = true;
 	}
+
+	auto ApplyDeadZone = [this](float Value)
+	{
+		return FMath::Abs(Value) < InputDeadZoneDegrees ? 0.f : Value;
+	};
+
+	const float SafeRoll = FMath::Clamp(ApplyDeadZone(RollDeg), -MaxTiltDegrees, MaxTiltDegrees);
+	const float SafePitch = FMath::Clamp(ApplyDeadZone(PitchDeg), -MaxTiltDegrees, MaxTiltDegrees);
+	const float RelativeYaw = FMath::UnwindDegrees(YawDeg - YawCenterDegrees);
+	const float SafeYaw = bApplyYawToPlatform ? FMath::Clamp(RelativeYaw, -45.f, 45.f) : 0.f;
+
+	TargetPlatformRotation = FRotator(SafePitch, SafeYaw, SafeRoll);
 }

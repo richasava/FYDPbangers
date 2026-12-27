@@ -4,8 +4,6 @@
 #include "GameFramework/GameModeBase.h"
 #include "BallGameMode.generated.h"
 
-// Swaps in ABallPlayerPawn as the default pawn instead of the FirstPerson
-// template's character, so the level's PlayerStart spawns a rolling ball.
 UCLASS()
 class ALIVEGAME_API ABallGameMode : public AGameModeBase
 {
@@ -13,4 +11,5 @@ class ALIVEGAME_API ABallGameMode : public AGameModeBase
 
 public:
 	ABallGameMode();
+	virtual void StartPlay() override;
 };

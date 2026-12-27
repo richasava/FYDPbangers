@@ -1,55 +1,61 @@
-# ALIVE specification gap analysis
+# ALIVE requirements and risk review
 
-Reference: *ALIVE: Adaptive Live Interactive Virtual Engine, Project Specifications and Risk Assessment*, Group 2026.04, 14 June 2026.
+Basis — ECE Group 2026.04, June 14, 2026 design specification. Review updated December 26, 2026 for the combined [game](https://github.com/richasava/FYDPbangers/pull/6) and [recovery](https://github.com/richasava/FYDPbangers/pull/7) work. PR 7 targets the game branch. Until combined, each checkout contains only its own changes.
 
-Status reflects the tracked implementation, virtual tests, and known hardware integration state. A passing simulator test is not counted as physical validation.
+The document's F1–F7 and N1–N6 take precedence over historical simulator IDs. F4, N4 and N6 are nonessential in this specification. All other rows are essential. No physical acceptance is inferred from a host test.
 
-## Functional specifications
+## Requirements and next evidence
 
-| ID | Status | Current evidence | Missing work / acceptance evidence |
+| ID | Implementation reviewed | Remaining acceptance work |
+|---|---|---|
+| F1 · HR ±5 bpm, 50–180 bpm | Portable PPG processing and synthetic tests. Production firmware does not supply valid HR. | Configure MAX30102 FIFO, validate contact and compare readings to a reference pulse oximeter across the range. |
+| F2 · baseline-relative GSR, 0–1 | PR 7 bounds filtered conductance at 0.5 times the baseline ratio, saturated at 1. Valid zero and invalid flags are distinct in AGE. | Wire ADC and verify with known inputs, lead-off, drift and repeats. Record this convention in device traces. Old ratio values were 1 at rest. |
+| F3 · angles ±5°, linear acceleration ±2g | Orientation and relative yaw available. UDP simulator includes three acceleration values but live protobuf lacks them. | Agree on axes and units, define gravity removal, update shared schema and codecs, test known rotations, drift and acceleration range on hardware. |
+| F4 · calibration ≤60 s | AGE calibrator and hysteretic engagement FSM now feed the live platform. Target 45 s, ceiling 60 s. Keyboard uses a 2 s baseline. | Validate baseline quality, intermittent data and recalibration on the actual wearer. Missing baseline leaves fixed difficulty. Check thresholds and device orientation offsets across sessions. |
+| F5 · wireless at 5 m line of sight | ESP32/MQTT implementation and recovery work. | Log sequence gaps, reconnect duration and N1 at 5 m. A USB CDC simulation is separate from a physical fallback and cannot satisfy wireless range. |
+| F6 · three gameplay parameters | Calibrated load controls timing, tolerances, hold duration and target speed. Mosslight uses GSR alone to assist shield recovery. | Verify three independent effects with matched physical traces. Confirm with the advisor whether audio and enemy pacing are mandatory. Neither is demonstrated as a biometric effect yet. |
+| F7 · haptics <150 ms | Dispatcher and virtual loop exist. PR 7 adds UART RX, error rearming and decoded commands. | Trace commands from game events through polling to actuator PWM. Measure perceptible onset and repeat under loss. Simulated transport acknowledgment does not prove motor activation. |
+| N1 · motion ≤100 ms, HR/GSR ≤1 s | Live pose processing keeps the latest pending sample. PR 7 limits the virtual GSR step test to 1 s. Local frame age is a freshness indicator. | Align device and host clocks or instrument a shared trace. Measure acquisition to applied gameplay by channel, include stalls and losses. Report maximum and misses separately from average delay. |
+| N2 · IMU ≥100 Hz, PPG ≥25 Hz, GSR ≥10 Hz | Portable scheduler counts tested. Keyboard generates fixed steps and holds synthetic scalar values between channel updates. | Measure unique hardware samples under load. Production blocking UART, I²C and debug work can reduce rates. Repeated publications are not new measurements. |
+| N3 · conditioning on all channels | IMU fusion, portable PPG processing and GSR moving average present. | Demonstrate required filtering or oversampled averaging before transmission on every production channel. Compare raw and filtered traces and delay. |
+| N4 · ≥2 h on 1000 mAh | Unverified. | Supervised endurance run at representative radio, sensor and haptic load. Record runtime and current trace. |
+| N5 · isolation and <5 V on contact circuits | No signed electrical evidence in the material reviewed. | Hardware owner to document isolation, fault protection, charging, enclosure and contact voltages including wired configurations. Require appropriate review before wearable trials. |
+| N6 · stock UE5 | Launcher UE 5.9 built the project and ran automated game transitions without engine source changes. | Repeat on a clean machine and verify packaged asset cooking, especially the scalpel. |
+
+## Risk register
+
+Priority order is proposed. Retain the original four likelihood/impact ratings except the explicit integration impact change. Add named owners, test dates, evidence links and residual risk at each review.
+
+| Risk | Likelihood / impact | Owner | Mitigation and closing check |
 |---|---|---|---|
-| F1 Heart rate, ±5 bpm from 50–180 bpm | Partial | Portable PPG DSP and virtual E2E tests cover the stated range. | Configure and sample MAX30102 FIFO in production firmware; compare against a reference pulse oximeter with multiple users. Production currently transmits HR invalid. |
-| F2 GSR normalized 0–1 | Partial | Portable filtering and baseline-relative GSR modules exist. | Add the physical ADC/front end to production firmware. Clamp or redefine the current ratio output, because tests currently allow values above 1. Validate against known conductance changes. |
-| F3 roll/pitch/yaw ±5°, acceleration ±2g | Partial | Production IMU calibration, complementary filtering, yaw integration, 100 Hz motion frames, and simulator tests exist. | The transmitted schema has orientation but no linear acceleration fields. Validate physical accuracy, axis signs, drift, and ±2g range. |
-| F4 baseline calibration ≤60 s | Partial | IMU startup calibration is active. A 45 s physiological calibrator exists in portable AGE core tests. | Integrate HR/GSR baseline calibration into the live Unreal actor and show calibration state before adaptive gameplay begins. |
-| F5 wireless stream over 5 m | Partial | STM32→ESP32 UART, MQTT publish, and Unreal MQTT decoding are implemented. | Perform measured 5 m line-of-sight range, packet-loss, reconnect, and latency tests. Finish deterministic USB CDC fallback. |
-| F6 adapt difficulty, pacing, and audio | Partial | Draft mini-games now adapt tolerances, target speed, beat windows, and bomb timing when valid HR/GSR is present. | Integrate calibrated stress/FSM instead of raw values. Add and verify adaptive audio cues as the third distinct parameter. Define a safe adaptation policy to avoid stress-positive feedback. |
-| F7 haptic round trip <150 ms | Partial | Protocol, AGE dispatcher, virtual RTT tests, WCL decoding, and haptic envelope code exist across branches. | Merge connection-recovery work, poll commands in production main/scheduler, configure motor PWM, and measure physical perceived RTT. |
+| End-to-end latency | Medium / High | WCL + AGE | Bound queued motion, expire stale input, correlate sequence and acquisition time to game state. Verify each N1 limit across reconnects. |
+| Sensor integration | Medium / High, raised from Low | BAU | Missing production channels jeopardize F1, F2 and adaptation. Validate one full channel at a time and repeat on a second unit. |
+| Irregular data and drift | High / Medium | BAU + AGE | Use validity flags, a calibrated baseline and hysteresis. Test lead-off during calibration and sustained drift. Do not infer emotions from a scalar. |
+| Battery fault | Low / High, likelihood provisional | Hardware | Separate enclosure, protection and isolation sign-off from endurance results. Do not use a successful USB demonstration as evidence for N4 or N5. |
+| Difficulty increases physiological load | Medium / High | Gameplay | Clamp the response and use a cooldown. Compare fixed versus adaptive conditions. Provide a user-selectable fixed mode before participant trials. |
+| Disconnect, rollover or stale replay | High / High | WCL + AGE | Simulate gaps, duplicates, restart, sequence wrap and late frames. Check neutralization, frozen progress, safe haptic cancellation and return. Exercise physical wire pulls separately. |
+| Simulation overstates fidelity | High / High | QA | Compare matched board and synthetic input traces at 1× and virtual speed. Record model differences and input timing. Keep open until a physical comparison exists. |
+| Data or credential exposure | Medium / High | WCL | Confirm old lab credentials rotated, limit broker access, minimize saved data and exclude identifying sensor traces from Git. |
+| Scene contamination | Medium / Medium | Gameplay | Enter every scene twice. Check only the basin enables physics, props have no collision, scores reset and M returns. Repeat in packaged builds. |
 
-## Non-functional specifications
+## Reproducible checks
 
-| ID | Status | Current evidence | Missing work / acceptance evidence |
-|---|---|---|---|
-| N1 motion ≤100 ms; HR/GSR ≤1 s | Partial | Virtual channel tests measure motion latency; game displays input freshness. | Live MQTT currently queues game-thread tasks rather than using the tested ring buffer. Measure end-to-end timestamps on hardware; GSR test expectation must change from 5 s to the document's 1 s. |
-| N2 IMU 100 Hz, PPG 25 Hz, GSR 10 Hz | Partial | Portable scheduler and virtual tests use these rates; production IMU targets 100 Hz. | Production main bypasses the scheduler, PPG and GSR acquisition, and uses blocking calls. Measure actual sample rates and jitter. |
-| N3 condition every biometric channel | Partial | IMU filtering is live; portable PPG/GSR filtering exists. | Wire portable PPG/GSR DSP into production acquisition and document filter response and rejection criteria. |
-| N4 ≥2 h on 1000 mAh Li-Po | Missing evidence | Battery capacity is specified. | Add current measurements for idle, sensor sampling, Wi-Fi TX, haptics, and worst case; run a supervised endurance test. |
-| N5 isolated player-contact circuits below 5 V | Missing evidence | Design targets 3.3 V logic. | Add schematics, isolation/current-limit review, enclosure evidence, protection/BMS details, and electrical safety verification. |
-| N6 UE5 without engine source changes | On track | Project builds and starts in launcher UE 5.9 using project modules only. | Package and run on a clean machine with stock UE prerequisites; retain this as a release regression check. |
+See [play and rebuild](PLAY.md) for keyboard and Unreal automation. Run the sensor-side commands from [the recovery guide](https://github.com/richasava/FYDPbangers/blob/review/connection-recovery/tests/ARCADE_STRESS.md).
 
-## Current game preparation
+| Seed 42, unpaced host simulation | 5 min | 10 min |
+|---|---:|---:|
+| IMU / PPG / GSR reads | 30,000 / 7,500 / 3,000 | 60,000 / 15,000 / 6,000 |
+| GSR lead-off and recovery cycles | 25 | 55 |
+| Haptic requests accepted / submitted | 250 / 2,500 | 550 / 5,500 |
+| Maximum simulated motion delay | 58 ms | 58 ms |
+| Ring overflow drops | 0 | 0 |
+| Frames applied by cutoff | 29,998 | 59,998 |
 
-- Motion Arcade exposes roll, pitch, yaw, HR, GSR, validity, and an adaptive-load indicator. Simulator sessions intentionally show `--` for unavailable physiological channels.
-- Bomb Defusal uses valid HR/GSR to shorten its timer, narrow alignment tolerances, and lengthen hold requirements. Values are clamped to prevent unbounded difficulty.
-- Heading Gates narrows yaw tolerance, Precision Surgeon speeds its target and narrows its safe corridor, and Tilt Rhythm shortens beat windows as adaptive load rises.
-- These adaptations currently use raw valid values. They must switch to baseline deltas and the existing hysteretic engagement FSM before human-subject evaluation.
-- `M` is the in-game return-to-menu key because Unreal Editor reserves Esc to stop Play-In-Editor. Esc remains a packaged-build fallback.
+The first 50 s are a baseline. Two frames were unapplied at each cutoff. Verify delayed deliveries separately from queue overflow. A second native test drives the UE keyboard and runner code for 60,000 ticks and checks angle bounds, disconnect recovery, GSR assistance and both endings. Neither test fast-forwards UE rendering, simulates battery faults, or validates the STM32 production loop.
 
-## Priority integration sequence
+## Recommended integration sequence
 
-1. Merge the connection-recovery branch and reconcile firmware documentation.
-2. Wire real PPG and GSR acquisition through `bau_scheduler` into WCL frames.
-3. Add acceleration fields to the shared schema and regenerate STM32/ESP32/Unreal codecs.
-4. Integrate the 45 s AGE calibrator, ring buffer, and engagement FSM into `AFinalDemoActor`.
-5. Replace raw adaptive load with calibrated baseline deltas; approve safe adaptation direction with the project team.
-6. Complete STM32 haptic RX polling and PWM actuation, then measure physical RTT.
-7. Add Unreal automation for menu entry/re-entry and M-key navigation.
-8. Collect physical accuracy, latency, wireless-range, battery-runtime, and safety evidence.
-
-## Main mismatches to resolve
-
-- The design document requires GSR response within 1 s, while the current virtual test accepts up to 5 s.
-- F3 requires linear acceleration, but `BiometricFrame` carries only orientation.
-- The production firmware does not yet use the portable scheduler/DSP path that the strongest tests exercise.
-- The live Unreal MQTT path does not yet use the tested bounded ring buffer, calibrator, FSM, or haptic dispatcher.
-- Audio adaptation, production HR/GSR acquisition, physical motor actuation, power testing, and electrical safety evidence remain missing.
+1. Review PR 7 into PR 6 and repeat the combined host test. Keep known versioned traces for the normalized GSR change.
+2. Wire production acquisition and scheduling, check contact and filtering, add acceleration fields and regenerate all codecs.
+3. Measure and compare transport, input freshness, application latency, clock drift, adaptive transitions and actuator onset against the host results.
+4. Close power and contact safety evidence before wear testing. Run the clean machine and packaged-game regressions.

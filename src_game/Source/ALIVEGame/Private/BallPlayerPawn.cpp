@@ -5,6 +5,8 @@
 #include "Camera/CameraComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "TiltPlatformActorBase.h"
 
 ABallPlayerPawn::ABallPlayerPawn()
@@ -58,6 +60,17 @@ void ABallPlayerPawn::BeginPlay()
 {
 	Super::BeginPlay();
 	BallMesh->SetMassOverrideInKg(NAME_None, 2.f, true);
+
+	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	{
+		UMaterialInstanceDynamic* BallMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		BallMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.03f, 0.55f, 0.95f, 1.f));
+		BallMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.03f, 0.55f, 0.95f, 1.f));
+		BallMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.65f);
+		BallMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.2f);
+		BallMesh->SetMaterial(0, BallMaterial);
+	}
 
 	if (UWorld* World = GetWorld())
 	{

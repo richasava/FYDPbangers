@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "AliveGameHubWidget.generated.h"
 
+class AFinalDemoActor;
 class ATiltPlatformActorBase;
 class UBorder;
 class UProgressBar;
@@ -79,6 +80,7 @@ private:
 	TObjectPtr<UProgressBar> ProgressBar;
 
 	TWeakObjectPtr<ATiltPlatformActorBase> TelemetryPlatform;
+	TWeakObjectPtr<AFinalDemoActor> LiveTelemetry;
 	EAliveDraftGame ActiveGame = EAliveDraftGame::Menu;
 	float GameTimeSeconds = 0.f;
 	float StageTimeSeconds = 0.f;
@@ -86,5 +88,7 @@ private:
 	float YawBaseline = 0.f;
 	int32 StageIndex = 0;
 	int32 Score = 0;
+	float CurrentStress = 0.f;
+	bool bStressDataValid = false;
 	bool bGameFinished = false;
 };

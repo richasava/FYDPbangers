@@ -4,6 +4,7 @@
 #include "GameFramework/PlayerController.h"
 #include "AlivePlayerController.generated.h"
 
+class AStaticMeshActor;
 class UAliveGameHubWidget;
 
 UCLASS()
@@ -18,12 +19,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void StartBalanceGame();
 
-	void StartNativeMiniGame();
+	void StartNativeMiniGame(int32 GameId);
 
 	UFUNCTION(BlueprintCallable, Category = "ALIVE|Game Hub")
 	void ShowGameHub();
 
 private:
+	void SetBalanceSceneActive(bool bActive);
+	void SetDraftPreview(int32 GameId);
+
+	UPROPERTY(Transient)
+	TObjectPtr<AStaticMeshActor> ActivePreviewActor;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UAliveGameHubWidget> GameHub;
 };

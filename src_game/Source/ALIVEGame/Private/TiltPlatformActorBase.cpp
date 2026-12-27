@@ -4,6 +4,8 @@
 #include "UObject/ConstructorHelpers.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 
 ATiltPlatformActorBase::ATiltPlatformActorBase()
 {
@@ -71,6 +73,30 @@ void ATiltPlatformActorBase::BeginPlay()
 
 	AppStartTimeSeconds = FPlatformTime::Seconds();
 	LastInputTimeSeconds = -1.0;
+
+	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	{
+		UMaterialInstanceDynamic* BasinMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		BasinMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.025f, 0.12f, 0.22f, 1.f));
+		BasinMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.025f, 0.12f, 0.22f, 1.f));
+		BasinMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.2f);
+		BasinMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.35f);
+		VisualMesh->SetMaterial(0, BasinMaterial);
+
+		UMaterialInstanceDynamic* RimMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		RimMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.65f, 0.85f, 1.f));
+		RimMaterial->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.02f, 0.65f, 0.85f, 1.f));
+		RimMaterial->SetScalarParameterValue(TEXT("Metallic"), 0.45f);
+		RimMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.25f);
+		for (UStaticMeshComponent* Wall : BoundaryWalls)
+		{
+			if (Wall)
+			{
+				Wall->SetMaterial(0, RimMaterial);
+			}
+		}
+	}
 }
 
 void ATiltPlatformActorBase::Tick(float DeltaSeconds)

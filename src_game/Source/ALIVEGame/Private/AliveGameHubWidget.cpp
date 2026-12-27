@@ -1,6 +1,7 @@
 #include "AliveGameHubWidget.h"
 
 #include "AlivePlayerController.h"
+#include "FinalDemoActor.h"
 #include "TiltPlatformActorBase.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -139,7 +140,7 @@ void UAliveGameHubWidget::BuildMenu()
 		TEXT("BOMB DEFUSAL"), TEXT("COMBINED MOTION  /  TIMER"), TEXT("!"), FLinearColor(0.9f, 0.25f, 0.2f, 1.f));
 	BombButton->OnClicked.AddDynamic(this, &UAliveGameHubWidget::StartBombDefusal);
 
-	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("ESC  /  RETURN TO ARCADE"), 14, true);
+	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("M  /  RETURN TO ARCADE"), 14, true);
 	Footer->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.8f, 1.f, 1.f)));
 }
 
@@ -159,7 +160,7 @@ void UAliveGameHubWidget::BuildGameScreen(const FString& Title, const FString& I
 
 	TelemetryText = AddLabel(WidgetTree, Content, TEXT("Waiting for sensor..."), 18);
 	StateText = AddLabel(WidgetTree, Content, TEXT(""), 20);
-	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("Press Esc to return to Motion Arcade"), 16);
+	UTextBlock* Footer = AddLabel(WidgetTree, Content, TEXT("Press M to return to Motion Arcade"), 16);
 	Footer->SetColorAndOpacity(FSlateColor(FLinearColor(0.55f, 0.8f, 1.f, 1.f)));
 }
 
@@ -171,8 +172,11 @@ void UAliveGameHubWidget::ResetGameState()
 	YawBaseline = 0.f;
 	StageIndex = 0;
 	Score = 0;
+	CurrentStress = 0.f;
+	bStressDataValid = false;
 	bGameFinished = false;
 	TelemetryPlatform.Reset();
+	LiveTelemetry.Reset();
 }
 
 void UAliveGameHubWidget::FindTelemetryPlatform()
@@ -182,6 +186,7 @@ void UAliveGameHubWidget::FindTelemetryPlatform()
 		for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 		{
 			TelemetryPlatform = *It;
+			LiveTelemetry = Cast<AFinalDemoActor>(*It);
 			YawBaseline = It->LastYawDeg;
 			return;
 		}
@@ -214,7 +219,7 @@ void UAliveGameHubWidget::EnterGame(EAliveDraftGame NewGame)
 
 	if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
 	{
-		Controller->StartNativeMiniGame();
+		Controller->StartNativeMiniGame(static_cast<int32>(NewGame));
 	}
 }
 
@@ -254,7 +259,8 @@ void UAliveGameHubWidget::StartBombDefusal()
 
 FReply UAliveGameHubWidget::NativeOnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
 {
-	if (InKeyEvent.GetKey() == EKeys::Escape && ActiveGame != EAliveDraftGame::Menu)
+	if ((InKeyEvent.GetKey() == EKeys::M || InKeyEvent.GetKey() == EKeys::Escape)
+		&& ActiveGame != EAliveDraftGame::Menu)
 	{
 		if (AAlivePlayerController* Controller = Cast<AAlivePlayerController>(GetOwningPlayer()))
 		{
@@ -267,10 +273,36 @@ FReply UAliveGameHubWidget::NativeOnKeyDown(const FGeometry& MyGeometry, const F
 
 void UAliveGameHubWidget::SetTelemetry(float Roll, float Pitch, float Yaw)
 {
+	FString HeartRate = TEXT("--");
+	FString Conductance = TEXT("--");
+	CurrentStress = 0.f;
+	bStressDataValid = false;
+
+	if (LiveTelemetry.IsValid())
+	{
+		const FAliveBiometricFrame& Frame = LiveTelemetry->LastFrame;
+		if (Frame.bHrValid)
+		{
+			HeartRate = FString::Printf(TEXT("%.0f"), Frame.HrBpm);
+			CurrentStress = FMath::Max(CurrentStress, FMath::Clamp((Frame.HrBpm - 70.f) / 70.f, 0.f, 1.f));
+			bStressDataValid = true;
+		}
+		if (Frame.bGsrValid)
+		{
+			Conductance = FString::Printf(TEXT("%.2f"), Frame.GsrConductance);
+			CurrentStress = FMath::Max(CurrentStress, FMath::Clamp(Frame.GsrConductance, 0.f, 1.f));
+			bStressDataValid = true;
+		}
+	}
+
 	if (TelemetryText)
 	{
+		const FString AdaptiveLoad = bStressDataValid
+			? FString::Printf(TEXT("%.0f%%"), CurrentStress * 100.f)
+			: TEXT("--");
 		TelemetryText->SetText(FText::FromString(FString::Printf(
-			TEXT("ROLL %+.1f    PITCH %+.1f    YAW %+.1f"), Roll, Pitch, Yaw)));
+			TEXT("ROLL %+.1f   PITCH %+.1f   YAW %+.1f\nHR %s BPM   GSR %s   ADAPTIVE LOAD %s"),
+			Roll, Pitch, Yaw, *HeartRate, *Conductance, *AdaptiveLoad)));
 	}
 }
 
@@ -288,7 +320,7 @@ void UAliveGameHubWidget::FinishGame(const FString& Message)
 	}
 	if (StateText)
 	{
-		StateText->SetText(FText::FromString(Message + TEXT("  Press Esc to choose another game.")));
+		StateText->SetText(FText::FromString(Message + TEXT("  Press M to choose another game.")));
 	}
 }
 
@@ -351,8 +383,9 @@ void UAliveGameHubWidget::UpdateHeadingGates(float DeltaTime, float Roll, float 
 	}
 
 	const float RelativeYaw = FMath::UnwindDegrees(Yaw - YawBaseline);
+	const float Tolerance = 6.f - 2.f * CurrentStress;
 	const float Error = FMath::Abs(FMath::UnwindDegrees(RelativeYaw - Targets[StageIndex]));
-	StageTimeSeconds = Error <= 6.f
+	StageTimeSeconds = Error <= Tolerance
 		? StageTimeSeconds + DeltaTime
 		: FMath::Max(0.f, StageTimeSeconds - DeltaTime * 0.5f);
 	if (StageTimeSeconds >= 1.f)
@@ -367,16 +400,19 @@ void UAliveGameHubWidget::UpdateHeadingGates(float DeltaTime, float Roll, float 
 		TEXT("GATE %d/%d  |  TARGET YAW %+.0f"), FMath::Min(StageIndex + 1, TargetCount), TargetCount,
 		Targets[FMath::Min(StageIndex, TargetCount - 1)])));
 	StateText->SetText(FText::FromString(FString::Printf(
-		TEXT("Relative yaw %+.1f   Error %.1f   Hold %.1f / 1.0 s"), RelativeYaw, Error, StageTimeSeconds)));
+		TEXT("Relative yaw %+.1f   Error %.1f   Tolerance %.1f   Hold %.1f / 1.0 s"),
+		RelativeYaw, Error, Tolerance, StageTimeSeconds)));
 }
 
 void UAliveGameHubWidget::UpdatePrecisionSurgeon(float DeltaTime, float Roll, float Pitch, float Yaw)
 {
 	(void)Yaw;
-	const float TargetRoll = 5.f * FMath::Sin(GameTimeSeconds * 0.65f);
-	const float TargetPitch = 4.f * FMath::Cos(GameTimeSeconds * 0.5f);
+	const float TargetSpeed = 0.65f + 0.5f * CurrentStress;
+	const float SafeRadius = 4.f - 1.5f * CurrentStress;
+	const float TargetRoll = 5.f * FMath::Sin(GameTimeSeconds * TargetSpeed);
+	const float TargetPitch = 4.f * FMath::Cos(GameTimeSeconds * TargetSpeed * 0.77f);
 	const float Error = FVector2D(Roll - TargetRoll, Pitch - TargetPitch).Size();
-	const bool bSafe = Error <= 4.f;
+	const bool bSafe = Error <= SafeRadius;
 	Progress = bSafe
 		? FMath::Min(1.f, Progress + DeltaTime / 12.f)
 		: FMath::Max(0.f, Progress - DeltaTime * 0.025f);
@@ -385,8 +421,8 @@ void UAliveGameHubWidget::UpdatePrecisionSurgeon(float DeltaTime, float Roll, fl
 	ObjectiveText->SetText(FText::FromString(FString::Printf(
 		TEXT("TARGET TOOL ANGLE  R %+.1f   P %+.1f"), TargetRoll, TargetPitch)));
 	StateText->SetText(FText::FromString(FString::Printf(
-		TEXT("%s   Distance %.1f   Procedure %.0f%%"),
-		bSafe ? TEXT("SAFE CORRIDOR") : TEXT("TISSUE CONTACT"), Error, Progress * 100.f)));
+		TEXT("%s   Distance %.1f / %.1f   Procedure %.0f%%"),
+		bSafe ? TEXT("SAFE CORRIDOR") : TEXT("TISSUE CONTACT"), Error, SafeRadius, Progress * 100.f)));
 	if (Progress >= 1.f)
 	{
 		FinishGame(TEXT("Procedure completed with stable instrument control."));
@@ -406,6 +442,7 @@ void UAliveGameHubWidget::UpdateTiltRhythm(float DeltaTime, float Roll, float Pi
 	}
 
 	const int32 Direction = Sequence[StageIndex];
+	const float BeatWindow = 3.f - CurrentStress;
 	const bool bMatched = (Direction == 0 && Roll <= -8.f)
 		|| (Direction == 1 && Roll >= 8.f)
 		|| (Direction == 2 && Pitch >= 8.f)
@@ -417,7 +454,7 @@ void UAliveGameHubWidget::UpdateTiltRhythm(float DeltaTime, float Roll, float Pi
 		StageIndex++;
 		StageTimeSeconds = 0.f;
 	}
-	else if (StageTimeSeconds >= 3.f)
+	else if (StageTimeSeconds >= BeatWindow)
 	{
 		StageIndex++;
 		StageTimeSeconds = 0.f;
@@ -429,35 +466,40 @@ void UAliveGameHubWidget::UpdateTiltRhythm(float DeltaTime, float Roll, float Pi
 		? FString::Printf(TEXT("BEAT %d/%d  |  %s"), StageIndex + 1, BeatCount, Names[Sequence[StageIndex]])
 		: TEXT("SEQUENCE COMPLETE")));
 	StateText->SetText(FText::FromString(FString::Printf(
-		TEXT("Score %d   Beat window %.1f / 3.0 s"), Score, StageTimeSeconds)));
+		TEXT("Score %d   Beat window %.1f / %.1f s   Adaptive load %.0f%%"),
+		Score, StageTimeSeconds, BeatWindow, CurrentStress * 100.f)));
 }
 
 void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float Pitch, float Yaw)
 {
-	const float Remaining = FMath::Max(0.f, 30.f - GameTimeSeconds);
+	const float TotalTime = 30.f - 10.f * CurrentStress;
+	const float Remaining = FMath::Max(0.f, TotalTime - GameTimeSeconds);
 	if (Remaining <= 0.f)
 	{
 		bGameFinished = true;
 		ObjectiveText->SetText(FText::FromString(TEXT("SIMULATION FAILED")));
-		StateText->SetText(FText::FromString(TEXT("Timer expired. Press Esc and re-enter to try again.")));
+		StateText->SetText(FText::FromString(TEXT("Timer expired. Press M and re-enter to try again.")));
 		return;
 	}
 
 	const float RelativeYaw = FMath::UnwindDegrees(Yaw - YawBaseline);
+	const float HoldScale = 1.f + 0.5f * CurrentStress;
+	const float DialTolerance = 5.f - 2.f * CurrentStress;
+	const float LevelTolerance = 4.f - 1.5f * CurrentStress;
 	bool bConditionMet = false;
-	float RequiredHold = 0.3f;
+	float RequiredHold = 0.3f * HoldScale;
 	FString Objective;
 	switch (StageIndex)
 	{
 	case 0:
 		Objective = TEXT("STEP 1: ALIGN DETONATOR DIAL TO +15 YAW");
-		bConditionMet = FMath::Abs(RelativeYaw - 15.f) <= 5.f;
-		RequiredHold = 1.f;
+		bConditionMet = FMath::Abs(RelativeYaw - 15.f) <= DialTolerance;
+		RequiredHold = 1.f * HoldScale;
 		break;
 	case 1:
 		Objective = TEXT("STEP 2: HOLD DEVICE LEVEL");
-		bConditionMet = FMath::Abs(Roll) <= 4.f && FMath::Abs(Pitch) <= 4.f;
-		RequiredHold = 1.5f;
+		bConditionMet = FMath::Abs(Roll) <= LevelTolerance && FMath::Abs(Pitch) <= LevelTolerance;
+		RequiredHold = 1.5f * HoldScale;
 		break;
 	case 2:
 		Objective = TEXT("STEP 3: TILT LEFT TO CUT BLUE WIRE");
@@ -487,6 +529,6 @@ void UAliveGameHubWidget::UpdateBombDefusal(float DeltaTime, float Roll, float P
 	ProgressBar->SetPercent(Progress);
 	ObjectiveText->SetText(FText::FromString(Objective));
 	StateText->SetText(FText::FromString(FString::Printf(
-		TEXT("TIMER %04.1f s   Stage %d/4   Hold %.1f / %.1f s"),
-		Remaining, StageIndex + 1, StageTimeSeconds, RequiredHold)));
+		TEXT("TIMER %04.1f / %.1f s   Stage %d/4   Hold %.1f / %.1f s   Load %.0f%%"),
+		Remaining, TotalTime, StageIndex + 1, StageTimeSeconds, RequiredHold, CurrentStress * 100.f)));
 }

@@ -1,7 +1,13 @@
 # FYDPbangers
 the greatest FYDP in ECE history
 
-ALIVE is a six-game motion arcade and wearable controller project. [Play and rebuild on Windows](docs/PLAY.md) or double-click **Play-ALIVE.cmd** for the keyboard simulator. Press **K** for controls and **M** for the menu.
+ALIVE is a six-game motion arcade and wearable controller project.
+
+**[Download the Windows x64 playtest](https://github.com/richasava/FYDPbangers/releases/download/v0.1.0-preview.1/ALIVE-0.1.0-preview.1-Windows-x64.zip)** · [Release notes and checksum](https://github.com/richasava/FYDPbangers/releases/tag/v0.1.0-preview.1)
+
+Extract the whole ZIP and open **ALIVEGame.exe**. You can play with a keyboard, without Unreal Editor or a wearable. Press **K** for controls and **M** for the menu.
+
+[Build from source, run the simulator and test a controller](docs/PLAY.md)
 
 ![ALIVE game menu](docs/images/arcade-menu.png)
 

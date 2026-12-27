@@ -1,0 +1,72 @@
+ALIVE  |  Motion Arcade
+Windows x64  /  Free capstone playtest
+
+START
+  1. Extract the entire ZIP into a folder you can write to.
+  2. Open ALIVEGame.exe at the top level. Keep both subfolders beside it.
+  3. Choose a game with the mouse or arrow keys and press Enter.
+
+No Unreal Editor, hardware, broker or sign-in is needed. The default
+keyboard simulator uses synthetic readings. The optional external
+input modes are for development. No real biometric measurements are
+required for this playtest.
+
+KEYS
+  M                  Return to the menu and start a fresh round
+  K                  Show or hide the key guide
+  Esc                Quit from the main menu
+  A / D              Roll left / right
+  W / S              Increase / decrease pitch
+  Q / E              Turn left / right
+  Shift              Make smaller changes while holding a motion key
+  R                  Level all axes
+  H / G              Raise simulated pulse / skin conductance
+  B                  Toggle simulated biometric availability
+  X                  Pause the input stream. Release all keys to resume.
+
+Release a motion key to keep the angle. Press R to level the controller.
+
+THE SIX CHALLENGES
+  Balance Basin     Tap A to move inward. Level with R, then correct
+                    gently. Collect five seconds in the mint circle
+                    across as many visits as you need.
+  Heading Gates     Use Q or E to turn toward the gold arc. Release
+                    the key in the arc to hold your heading.
+  Precision Surgeon Use Shift with WASD to touch the ball with the
+                    blade tip. Contact turns the ball mint.
+  Tilt Rhythm       Tilt toward the lit arrows. R recenters between beats.
+  Bomb Defusal      Hold E until the first lock fills. The simulator
+                    stops in the lit zone. Release E, level with R,
+                    tilt left with A and then forward with W.
+  Mosslight         Roll right with D. Raise pitch with W to jump,
+                    lower it with S to rearm. Hold G after baseline
+                    to increase shield recharge. Reach the beacon.
+
+TROUBLESHOOTING
+  This is an unsigned 64-bit Windows build. Download it from the
+  official project release and check its SHA-256 if in doubt. If a
+  Microsoft Visual C++ runtime is missing, the x64 installer is in
+  Engine\Extras\Redist\en-us\vc_redist.x64.exe. You can also get it
+  from Microsoft at https://aka.ms/vs/17/release/vc_redist.x64.exe
+  If DirectX 12 fails, try launching ALIVEGame.exe with -dx11.
+  Report the game, steps and visible message without personal readings.
+
+PLAYTEST TERMS
+  This playable build is provided for evaluation. By running it, you
+  agree to use the engine and its components only as incorporated into
+  this game. To the extent permitted by applicable law, all representations,
+  warranties, conditions and liabilities relating to Unreal Engine and
+  other licensed technology are expressly disclaimed. Separate third-party
+  licenses remain in effect. See ALIVEGame\Credits for attribution
+  and the engine’s third-party notices.
+
+  ALIVE Motion Arcade uses Unreal® Engine. Unreal® is a trademark
+  or registered trademark of Epic Games, Inc. in the United States
+  of America and elsewhere.
+  Unreal® Engine, Copyright 1998 – 2026, Epic Games, Inc. All rights reserved.
+  https://www.unrealengine.com/eula/unreal
+
+  Scalpel by Miracle3 Judy, licensed under CC BY 4.0.
+  https://www.fab.com/listings/a360b88e-94b6-4bce-90b7-a6fe5aa061e0
+  https://creativecommons.org/licenses/by/4.0/
+  Imported and scaled for use in Precision Surgeon.

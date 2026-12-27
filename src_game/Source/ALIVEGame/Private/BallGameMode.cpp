@@ -4,7 +4,12 @@
 #include "BallPlayerPawn.h"
 #include "ImuVisualizerActor.h"
 #include "TiltPlatformActorBase.h"
+#include "Components/LightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/PointLight.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 
 ABallGameMode::ABallGameMode()
@@ -16,6 +21,12 @@ ABallGameMode::ABallGameMode()
 void ABallGameMode::StartPlay()
 {
 	UWorld* World = GetWorld();
+	if (!World)
+	{
+		Super::StartPlay();
+		return;
+	}
+
 	bool bHasPlatform = false;
 	for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 	{
@@ -34,5 +45,38 @@ void ABallGameMode::StartPlay()
 		World->SpawnActor<AImuVisualizerActor>(SpawnLocation, FRotator::ZeroRotator);
 	}
 
+	if (!TActorIterator<ADirectionalLight>(World))
+	{
+		ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(
+			FVector(0.f, 0.f, 700.f), FRotator(-55.f, -35.f, 0.f));
+		if (Sun && Sun->GetLightComponent())
+		{
+			Sun->GetLightComponent()->SetIntensity(5.f);
+		}
+	}
+
+	if (!TActorIterator<APointLight>(World))
+	{
+		APointLight* Fill = World->SpawnActor<APointLight>(
+			FVector(0.f, 0.f, 800.f), FRotator::ZeroRotator);
+		if (Fill)
+		{
+			if (UPointLightComponent* Light = Cast<UPointLightComponent>(Fill->GetLightComponent()))
+			{
+				Light->SetIntensity(8000.f);
+				Light->SetAttenuationRadius(2500.f);
+			}
+		}
+	}
+
 	Super::StartPlay();
+
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* Controller = It->Get();
+		if (Controller && !Controller->GetPawn())
+		{
+			RestartPlayerAtTransform(Controller, FTransform(FRotator::ZeroRotator, FVector(0.f, 0.f, 250.f)));
+		}
+	}
 }

@@ -33,18 +33,17 @@ ABallPlayerPawn::ABallPlayerPawn()
 
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
 	SpringArm->SetupAttachment(RootComponent);
-	// Bird's-eye view fixed on the platform, not the ball: absolute rotation
-	// so it doesn't inherit the ball's own tumbling rotation as it rolls,
-	// and absolute location (set once BeginPlay finds the platform) so it
-	// doesn't chase the ball around either.
+	// Elevated third-person view of the full basin. Absolute rotation prevents
+	// the camera from inheriting the physics ball's spin.
 	SpringArm->SetUsingAbsoluteRotation(true);
-	SpringArm->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
+	SpringArm->SetRelativeRotation(FRotator(-52.f, -25.f, 0.f));
 	SpringArm->SetUsingAbsoluteLocation(true);
 	SpringArm->TargetArmLength = CameraHeight;
 	SpringArm->bDoCollisionTest = false;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(SpringArm, USpringArmComponent::SocketName);
+	Camera->SetFieldOfView(65.f);
 }
 
 void ABallPlayerPawn::OnConstruction(const FTransform& Transform)
@@ -65,7 +64,7 @@ void ABallPlayerPawn::BeginPlay()
 		for (TActorIterator<ATiltPlatformActorBase> It(World); It; ++It)
 		{
 			Platform = *It;
-			SpringArm->SetWorldLocation(It->GetActorLocation());
+			SpringArm->SetWorldLocation(It->GetActorLocation() + FVector(0.f, 0.f, 100.f));
 			break;
 		}
 	}

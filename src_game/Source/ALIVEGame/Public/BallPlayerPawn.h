@@ -60,9 +60,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball", meta = (ClampMin = "0.0"))
 	float AngularDamping = 0.5f;
 
-	// How high above the platform the bird's-eye camera sits.
+	// Distance from the basin center for the elevated third-person camera.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ALIVE|Ball")
-	float CameraHeight = 1500.f;
+	float CameraHeight = 1100.f;
 
 	// Safety net: if the ball ends up this far below its spawn height (e.g.
 	// it got past the boundary wall), it's teleported back to spawn with

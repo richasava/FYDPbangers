@@ -46,6 +46,7 @@ UButton* AddGameButton(UWidgetTree* Tree, UVerticalBox* Parent, const FString& T
 void UAliveGameHubWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	SetIsFocusable(true);
 
 	UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>();
 	WidgetTree->RootWidget = Root;

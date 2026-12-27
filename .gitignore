@@ -1,0 +1,16 @@
+# UE5 ignores, these files are build artifacts and caches for compiling and processing
+src_game/DerivedDataCache/
+src_game/Intermediate/
+src_game/Saved/
+src_game/Binaries/
+
+# Visual Studio / IDE
+.vs/
+*.sln
+*.slnx
+*.vsconfig
+*.VC.db
+
+# OS
+.DS_Store
+Thumbs.db
